@@ -21,9 +21,12 @@ export function listInvoices(db: Store, request: Request) {
 export function searchInvoices(db: Store, request: Request) {
   const user = currentUser(db, request)
   const q = request.query.q ?? ''
+  if (q.length > 50) throw new HttpError(400, 'Search text is too long')
+  // Escaped so that % and _ in the search text match themselves
+  const pattern = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`
   return db.all(
-    `SELECT ${PUBLIC_FIELDS} FROM invoices` +
-      ` WHERE org_id = ${user.org_id} AND number LIKE '%${q}%' ORDER BY id`
+    `SELECT ${PUBLIC_FIELDS} FROM invoices WHERE org_id = ? AND number LIKE ? ESCAPE '\\' ORDER BY id`,
+    [user.org_id, pattern]
   )
 }
 

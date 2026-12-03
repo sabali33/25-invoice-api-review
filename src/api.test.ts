@@ -41,6 +41,15 @@ describe('invoices', () => {
     expect(numbers(handle(db, 'GET', '/api/invoices/search?q=0003', BOB).body)).toEqual(['ACME-0003'])
   })
 
+  it('treats search text as text, not SQL or wildcards', () => {
+    const search = (q: string) => handle(db, 'GET', `/api/invoices/search?q=${encodeURIComponent(q)}`, BOB)
+    expect(numbers(search("' OR 1=1 --").body)).toEqual([])
+    expect(numbers(search("' UNION SELECT token,0,0,0,0,0 FROM sessions--").body)).toEqual([])
+    expect(numbers(search('%').body)).toEqual([])
+    expect(numbers(search('_').body)).toEqual([])
+    expect(search('x'.repeat(51)).status).toBe(400)
+  })
+
   it('gets an invoice', () => {
     const response = handle(db, 'GET', '/api/invoices/1', BOB)
     expect(response.status).toBe(200)
