@@ -62,6 +62,23 @@ describe('HTTP server', () => {
     }
   })
 
+  it('sends the security headers on every response', async () => {
+    const share = await fetch(`${base}/api/invoices/1/share`, { method: 'POST', headers: ALICE })
+    const { url } = (await share.json()) as { url: string }
+    const responses = [
+      share,
+      await fetch(`${base}${url}`),
+      await fetch(`${base}/api/customers`),
+      await fetch(`${base}/nowhere`),
+      await fetch(`${base}/api/invoices/1/share`, { method: 'POST', headers: ALICE, body: '{not json' })
+    ]
+    for (const response of responses) {
+      expect(response.headers.get('cache-control')).toBe('no-store')
+      expect(response.headers.get('referrer-policy')).toBe('no-referrer')
+      expect(response.headers.get('x-content-type-options')).toBe('nosniff')
+    }
+  })
+
   it('doesn’t let slow clients hold connections open', () => {
     expect(server.headersTimeout).toBeLessThanOrEqual(10_000)
     expect(server.requestTimeout).toBeLessThanOrEqual(30_000)

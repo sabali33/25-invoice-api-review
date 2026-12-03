@@ -60,7 +60,17 @@ function parseBody(raw: string): Record<string, unknown> | undefined {
   }
 }
 
+// On every response. Every response is private data, and /shared/ URLs carry a secret token
+export const SECURITY_HEADERS = {
+  // Never kept by browsers or proxies
+  'Cache-Control': 'no-store',
+  // A share link's token never leaks to another site through the Referer header
+  'Referrer-Policy': 'no-referrer',
+  // Browsers treat the body only as JSON
+  'X-Content-Type-Options': 'nosniff'
+}
+
 function send(res: ServerResponse, response: Response) {
-  res.writeHead(response.status, { 'Content-Type': 'application/json' })
+  res.writeHead(response.status, { 'Content-Type': 'application/json; charset=utf-8', ...SECURITY_HEADERS })
   res.end(JSON.stringify(response.body))
 }
