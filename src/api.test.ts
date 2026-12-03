@@ -1,0 +1,65 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { handle } from './app.ts'
+import { openDatabase, type Row, type Store } from './store.ts'
+
+const ALICE = { Authorization: 'Bearer alice-session' } // Acme admin
+const BOB = { Authorization: 'Bearer bob-session' } // Acme member
+
+let db: Store
+beforeEach(async () => {
+  db = await openDatabase()
+})
+
+const numbers = (body: unknown) => (body as Row[]).map((row) => row.number)
+
+describe('customers', () => {
+  it('lists only the caller’s customers', () => {
+    const response = handle(db, 'GET', '/api/customers', ALICE)
+    expect((response.body as Row[]).map((c) => c.name)).toEqual(['Hooli', 'Initech'])
+  })
+
+  it('doesn’t find another organisation’s customer', () => {
+    expect(handle(db, 'GET', '/api/customers/3', ALICE).status).toBe(404)
+  })
+
+  it('lets only admins delete customers', () => {
+    expect(handle(db, 'DELETE', '/api/customers/2', BOB).status).toBe(403)
+    expect(handle(db, 'DELETE', '/api/customers/2', ALICE).status).toBe(200)
+  })
+
+  it('needs a session', () => {
+    expect(handle(db, 'GET', '/api/customers').status).toBe(401)
+  })
+})
+
+describe('invoices', () => {
+  it('lists invoices by status', () => {
+    expect(numbers(handle(db, 'GET', '/api/invoices?status=open', ALICE).body)).toEqual(['ACME-0001', 'ACME-0003'])
+  })
+
+  it('searches by number', () => {
+    expect(numbers(handle(db, 'GET', '/api/invoices/search?q=0003', BOB).body)).toEqual(['ACME-0003'])
+  })
+
+  it('gets an invoice', () => {
+    const response = handle(db, 'GET', '/api/invoices/1', BOB)
+    expect(response.status).toBe(200)
+    expect((response.body as Row).number).toBe('ACME-0001')
+  })
+
+  it('voids an open invoice', () => {
+    expect((handle(db, 'POST', '/api/invoices/3/void', ALICE).body as Row).status).toBe('void')
+    expect(handle(db, 'POST', '/api/invoices/2/void', ALICE).status).toBe(409)
+  })
+
+  it('shows a shared invoice without signing in', () => {
+    const { url } = handle(db, 'POST', '/api/invoices/1/share', ALICE).body as { url: string }
+    const response = handle(db, 'GET', url)
+    expect(response.status).toBe(200)
+    expect((response.body as Row).amount_cents).toBe(120000)
+  })
+
+  it('shows nothing for a link with a wrong token', () => {
+    expect(handle(db, 'GET', '/shared/invoices/1?token=nope').status).toBe(404)
+  })
+})

@@ -1,0 +1,20 @@
+{
+  "name": "25-invoice-api-review",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc",
+    "start": "node --experimental-strip-types src/server.ts"
+  },
+  "dependencies": {
+    "sql.js": "1.15.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5",
+    "@types/sql.js": "1.4.11",
+    "typescript": "7.0.2",
+    "vite": "7.3.7",
+    "vitest": "4.1.12"
+  }
+}
