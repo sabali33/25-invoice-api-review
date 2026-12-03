@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { handle } from './app.ts'
+import { createSession } from './auth.ts'
 import { openDatabase, type Row, type Store, wantsDemoData } from './store.ts'
 
 const ALICE = { Authorization: 'Bearer alice-session' } // Acme admin
@@ -47,6 +48,28 @@ describe('customers', () => {
 
   it('needs a session', () => {
     expect(handle(db, 'GET', '/api/customers').status).toBe(401)
+  })
+})
+
+describe('sessions', () => {
+  it('stores only a hash of each token', () => {
+    const token = createSession(db, 2)
+    expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/)
+    const stored = JSON.stringify(db.all('SELECT * FROM sessions'))
+    expect(stored).not.toContain(token)
+    expect(stored).not.toContain('bob-session')
+    expect(handle(db, 'GET', '/api/customers', { Authorization: `Bearer ${token}` }).status).toBe(200)
+  })
+
+  it('expires sessions after 30 days', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-01T00:00:00Z'))
+    const auth = { Authorization: `Bearer ${createSession(db, 2)}` }
+
+    vi.setSystemTime(new Date('2026-12-30T23:59:59Z'))
+    expect(handle(db, 'GET', '/api/customers', auth).status).toBe(200)
+    vi.setSystemTime(new Date('2026-12-31T00:00:00Z'))
+    expect(handle(db, 'GET', '/api/customers', auth).status).toBe(401)
   })
 })
 

@@ -1,8 +1,8 @@
 // Invoices of an organisation, and the links that let a customer see one without an
 // account.
-import { createHash, randomBytes } from 'node:crypto'
 import { currentUser, requireAdmin } from './auth.ts'
 import type { Store } from './store.ts'
+import { daysAfter, hashToken, newToken } from './tokens.ts'
 import { HttpError, type Request } from './web.ts'
 
 const PUBLIC_FIELDS = 'id, number, customer_id, amount_cents, status, due_on'
@@ -56,20 +56,15 @@ export function voidInvoice(db: Store, request: Request, { invoiceId }: Record<s
 
 const SHARE_LINK_DAYS = 60
 
-// Only this hash of a share token is stored, so the table alone can't open any link
-function hashToken(token: string) {
-  return createHash('sha256').update(token).digest('hex')
-}
-
 // Any member can share: it is how the organisation sends an invoice to its customer. Each
 // call makes a new random link, valid for SHARE_LINK_DAYS
 export function shareInvoice(db: Store, request: Request, { invoiceId }: Record<string, string>) {
   const user = currentUser(db, request)
   const row = db.get('SELECT id FROM invoices WHERE id = ? AND org_id = ?', [Number(invoiceId), user.org_id])
   if (!row) throw new HttpError(404, 'Invoice not found')
-  const token = randomBytes(32).toString('base64url')
+  const token = newToken()
   const now = new Date()
-  const expiresAt = new Date(now.getTime() + SHARE_LINK_DAYS * 24 * 60 * 60 * 1000)
+  const expiresAt = daysAfter(now, SHARE_LINK_DAYS)
   db.run(
     'INSERT INTO invoice_shares (invoice_id, org_id, token_hash, created_by, created_at, expires_at)' +
       ' VALUES (?, ?, ?, ?, ?, ?)',

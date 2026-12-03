@@ -1,6 +1,7 @@
-// The database: SQLite (sql.js, in memory) for tests and the dev server, seeded with two
-// organisations.
+// The database: SQLite (sql.js, in memory) for tests and the dev server, optionally seeded
+// with two demo organisations.
 import initSqlJs, { type Database } from 'sql.js'
+import { hashToken } from './tokens.ts'
 
 const SCHEMA = `
 CREATE TABLE orgs (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
@@ -10,7 +11,13 @@ CREATE TABLE users (
   email TEXT NOT NULL UNIQUE,
   role TEXT NOT NULL CHECK (role IN ('admin', 'member'))
 );
-CREATE TABLE sessions (token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id));
+-- Only a hash of each session token is kept; times are ISO 8601 UTC
+CREATE TABLE sessions (
+  token_hash TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
 CREATE TABLE customers (
   id INTEGER PRIMARY KEY,
   org_id INTEGER NOT NULL REFERENCES orgs(id),
@@ -100,7 +107,6 @@ function seed(db: Database) {
       (1, 1, 'alice@acme.test', 'admin'),
       (2, 1, 'bob@acme.test', 'member'),
       (3, 2, 'gina@globex.test', 'admin');
-    INSERT INTO sessions VALUES ('alice-session', 1), ('bob-session', 2), ('gina-session', 3);
     INSERT INTO customers VALUES
       (1, 1, 'Initech', 'billing@initech.test'),
       (2, 1, 'Hooli', 'ap@hooli.test'),
@@ -111,4 +117,14 @@ function seed(db: Database) {
       (3, 1, 1, 'ACME-0003', 9900, 'open', '2026-12-20', 'Chase before the 15th'),
       (4, 2, 3, 'GLOBEX-0001', 310000, 'open', '2026-12-05', 'Credit risk: ask for prepayment');
   `)
+  // Demo sessions never expire, so the well-known tokens keep working in development
+  const demoSessions: [string, number][] = [['alice-session', 1], ['bob-session', 2], ['gina-session', 3]]
+  for (const [token, userId] of demoSessions) {
+    db.run('INSERT INTO sessions VALUES (?, ?, ?, ?)', [
+      hashToken(token),
+      userId,
+      '2026-01-01T00:00:00.000Z',
+      '9999-12-31T00:00:00.000Z'
+    ])
+  }
 }

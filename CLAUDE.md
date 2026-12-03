@@ -23,7 +23,8 @@ Run both `npm test` and `npm run typecheck` before calling a change done.
 | `src/server.ts` | Node `http` adapter: reads the body, calls `handle()`, turns uncaught errors into a 500 |
 | `src/app.ts` | Route table, plus `handle()`, the single entry point (the tests call it too) |
 | `src/web.ts` | `Request`, `Response`, `HttpError`, `Router` |
-| `src/auth.ts` | `currentUser()` (session token → user, or 401), `requireAdmin()` (or 403) |
+| `src/auth.ts` | `currentUser()` (session token → user, or 401), `requireAdmin()` (or 403), `createSession()` |
+| `src/tokens.ts` | `newToken()`, `hashToken()`, `daysAfter()`: every secret token goes through these |
 | `src/store.ts` | Schema, seed data, `Store` wrapper (`all` / `get` / `run`) |
 | `src/customers.ts`, `src/invoices.ts` | One module per resource, exporting its handlers |
 | `src/api.test.ts` | API tests through `handle()` |
@@ -107,9 +108,10 @@ These guard tenant isolation. A test passing doesn't mean the rule is met.
   module-level constants, such as a column list, may be interpolated.
 - **Select explicit columns.** No `SELECT *` for data returned to a client. `invoices.internal_note`
   is for the organisation's own staff only and must never reach public or customer-facing responses.
-- **Use random tokens.** Make secrets and share tokens unguessable: `crypto.randomBytes` stored in
-  a table, or an HMAC keyed with a server secret, never a plain hash of public data. Compare them
-  with `crypto.timingSafeEqual`.
+- **Use random tokens, stored as hashes.** Make every secret token (sessions, share links) with
+  `newToken()` from `src/tokens.ts`, and store and look it up only by `hashToken(token)`. Give it an
+  `expires_at` and check it in the query. Never derive a token from public data, and never store a
+  raw token.
 - Use `db.run(...)`'s return value (rows changed) to turn a missing or out-of-org write into a 404.
 
 ## Database
