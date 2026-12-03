@@ -15,7 +15,9 @@ How to run (Node 22.12+): `npm install`, then
 ## Files
 
 - `src/app.ts`: the routes and `handle()`, which calls the API (the tests use it)
+- `src/server.ts` and `src/http.ts`: the dev server, and the Node HTTP adapter it uses
 - `src/web.ts`: requests, responses, errors and routing
+- `src/tokens.ts`: secret tokens (sessions, share links), stored only as hashes
 - `src/auth.ts`: the signed-in user and the admin check
 - `src/store.ts`: the SQLite schema (sql.js, in memory) and seed data
 - `src/customers.ts`: customer endpoints

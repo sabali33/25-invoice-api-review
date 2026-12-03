@@ -20,7 +20,8 @@ Run both `npm test` and `npm run typecheck` before calling a change done.
 
 | File | Role |
 | --- | --- |
-| `src/server.ts` | Node `http` adapter: reads the body, calls `handle()`, turns uncaught errors into a 500 |
+| `src/server.ts` | Entry point: opens the database (seeded only on request) and listens on :8000 |
+| `src/http.ts` | `createHttpServer(db)`: Node `http` adapter that reads the body, calls `handle()`, and turns uncaught errors into a 500 |
 | `src/app.ts` | Route table, plus `handle()`, the single entry point (the tests call it too) |
 | `src/web.ts` | `Request`, `Response`, `HttpError`, `Router` |
 | `src/auth.ts` | `currentUser()` (session token → user, or 401), `requireAdmin()` (or 403), `createSession()` |
@@ -28,6 +29,7 @@ Run both `npm test` and `npm run typecheck` before calling a change done.
 | `src/store.ts` | Schema, seed data, `Store` wrapper (`all` / `get` / `run`) |
 | `src/customers.ts`, `src/invoices.ts` | One module per resource, exporting its handlers |
 | `src/api.test.ts` | API tests through `handle()` |
+| `src/http.test.ts` | HTTP-layer tests (body limits, headers) against a real server on a random port |
 
 `src/customers.ts` is the reference implementation for a resource module. `src/invoices.ts` is
 an open pull request (see `PULL_REQUEST.md`). It is still under review and does not follow
@@ -126,7 +128,8 @@ These guard tenant isolation. A test passing doesn't mean the rule is met.
 ## Tests
 
 - Vitest, in-process: call `handle(db, method, url, headers?, body?)` and assert on `status` / `body`.
-  No HTTP server and no mocks.
+  No HTTP server and no mocks. Only behaviour of the HTTP layer itself (`src/http.ts`) is tested
+  over real HTTP, in `src/http.test.ts`.
 - A fresh seeded database for every test: `beforeEach(async () => { db = await openDatabase({ seeded: true }) })`.
 - Auth via header constants: `ALICE` (Acme admin), `BOB` (Acme member). Add `GINA` for Globex when needed.
 - One `describe` per resource. `it(...)` names are plain-English sentences about behaviour
