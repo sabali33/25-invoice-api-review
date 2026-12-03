@@ -75,7 +75,15 @@ export class Store {
   }
 }
 
-export async function openDatabase({ seeded = true } = {}): Promise<Store> {
+// Demo data comes with well-known session tokens, so it is opt-in (SEED_DEMO_DATA=1) and
+// refused outright in production
+export function wantsDemoData(env: Record<string, string | undefined>): boolean {
+  if (env.SEED_DEMO_DATA !== '1') return false
+  if (env.NODE_ENV === 'production') throw new Error('SEED_DEMO_DATA must not be set in production')
+  return true
+}
+
+export async function openDatabase({ seeded = false } = {}): Promise<Store> {
   const SQL = await initSqlJs()
   const db = new SQL.Database()
   // SQLite ignores REFERENCES unless this is on, for every connection

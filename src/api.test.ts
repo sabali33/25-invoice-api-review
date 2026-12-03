@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { handle } from './app.ts'
-import { openDatabase, type Row, type Store } from './store.ts'
+import { openDatabase, type Row, type Store, wantsDemoData } from './store.ts'
 
 const ALICE = { Authorization: 'Bearer alice-session' } // Acme admin
 const BOB = { Authorization: 'Bearer bob-session' } // Acme member
@@ -9,7 +9,7 @@ const GINA = { Authorization: 'Bearer gina-session' } // Globex admin
 
 let db: Store
 beforeEach(async () => {
-  db = await openDatabase()
+  db = await openDatabase({ seeded: true })
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -47,6 +47,18 @@ describe('customers', () => {
 
   it('needs a session', () => {
     expect(handle(db, 'GET', '/api/customers').status).toBe(401)
+  })
+})
+
+describe('demo data', () => {
+  it('is left out unless asked for', async () => {
+    expect((await openDatabase()).all('SELECT * FROM sessions')).toEqual([])
+    expect(wantsDemoData({})).toBe(false)
+    expect(wantsDemoData({ SEED_DEMO_DATA: '1' })).toBe(true)
+  })
+
+  it('is refused in production', () => {
+    expect(() => wantsDemoData({ SEED_DEMO_DATA: '1', NODE_ENV: 'production' })).toThrow(/production/)
   })
 })
 

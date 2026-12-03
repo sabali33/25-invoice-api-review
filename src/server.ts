@@ -1,10 +1,10 @@
-// A development server on http://localhost:8000, with the seeded database.
+// A development server on http://localhost:8000. `npm start` seeds it with demo data.
 // Try: curl -H 'Authorization: Bearer alice-session' localhost:8000/api/invoices
 import { createServer } from 'node:http'
 import { handle } from './app.ts'
-import { openDatabase } from './store.ts'
+import { openDatabase, wantsDemoData } from './store.ts'
 
-const db = await openDatabase()
+const db = await openDatabase({ seeded: wantsDemoData(process.env) })
 
 createServer((req, res) => {
   let raw = ''

@@ -8,7 +8,9 @@ How to run (Node 22.12+): `npm install`, then
 
 - Tests: `npm test` and `npm run typecheck`
 - Dev server: `npm start`, with seeded users: `alice-session` (Acme admin), `bob-session`
-  (Acme member), `gina-session` (Globex admin) as Bearer tokens.
+  (Acme member), `gina-session` (Globex admin) as Bearer tokens. `npm start` sets
+  `SEED_DEMO_DATA=1`. Without it the database starts empty, and with `NODE_ENV=production`
+  the server refuses to seed at all.
 
 ## Files
 

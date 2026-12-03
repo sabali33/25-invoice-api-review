@@ -9,8 +9,10 @@ admins can do more than members. Small and framework-free on purpose: plain Node
 - `npm test`: Vitest, runs `src/*.test.ts`
 - `npm run typecheck`: `tsc` (no emit, `strict`)
 - `npm start`: dev server on http://localhost:8000 (Node 22.12+ type stripping, no build step)
-  - Seeded Bearer tokens: `alice-session` (Acme admin), `bob-session` (Acme member),
-    `gina-session` (Globex admin)
+  - It sets `SEED_DEMO_DATA=1`, which seeds the Bearer tokens `alice-session` (Acme admin),
+    `bob-session` (Acme member) and `gina-session` (Globex admin)
+  - Demo data is opt-in: `openDatabase()` is empty unless called with `{ seeded: true }`, and
+    `wantsDemoData` refuses to seed under `NODE_ENV=production`
 
 Run both `npm test` and `npm run typecheck` before calling a change done.
 
@@ -123,7 +125,7 @@ These guard tenant isolation. A test passing doesn't mean the rule is met.
 
 - Vitest, in-process: call `handle(db, method, url, headers?, body?)` and assert on `status` / `body`.
   No HTTP server and no mocks.
-- A fresh seeded database for every test: `beforeEach(async () => { db = await openDatabase() })`.
+- A fresh seeded database for every test: `beforeEach(async () => { db = await openDatabase({ seeded: true }) })`.
 - Auth via header constants: `ALICE` (Acme admin), `BOB` (Acme member). Add `GINA` for Globex when needed.
 - One `describe` per resource. `it(...)` names are plain-English sentences about behaviour
   ("lets only admins delete customers", "doesn't find another organisation's customer").

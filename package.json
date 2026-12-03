@@ -5,7 +5,7 @@
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc",
-    "start": "node --experimental-strip-types src/server.ts"
+    "start": "SEED_DEMO_DATA=1 node --experimental-strip-types src/server.ts"
   },
   "dependencies": {
     "sql.js": "1.15.0"
