@@ -1,0 +1,2541 @@
+
+❯ <ide_opened_file>The user opened the file
+  /Users/eliasu/workspace/trials/25-invoice-api-review/src/app.ts in the IDE.
+  This may or may not be related to the current task.</ide_opened_file>
+
+❯ Explore this repository, understand it and made a claude instruction files to
+  guide the current coding style and standards.
+
+  When done, present the project architecture for me to understand how things
+  are structured.
+
+⏺ I'll start by exploring the repository structure.
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+⏺ No existing CLAUDE.md or formatter config, so the conventions have to come
+  from the code itself. I'll run the checks to confirm the commands work.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Tests and typecheck pass, so I'm writing CLAUDE.md now based on customers.ts,
+  auth.ts, web.ts and store.ts. I'm skipping invoices.ts as a model, since it's
+  the PR under review and breaks several patterns the rest of the code follows.
+  · summary
+
+⏺ Write(CLAUDE.md)
+  ⎿  Wrote 133 lines to CLAUDE.md
+       1 # Billing API
+       2
+       3 A multi-tenant invoicing API. Each organisation sees only its ow
+         n customers and invoices;
+       4 admins can do more than members. Small and framework-free on pur
+         pose: plain Node `http`, a
+       5 ~60-line router in `src/web.ts`, and SQLite via sql.js (in memor
+         y).
+       6
+       7 ## Commands
+     … +126 lines (ctrl+o to expand)
+
+⏺ I've created CLAUDE.md at the repo root; it isn't committed yet. It covers the
+  commands, the TypeScript limits that come from Node running .ts files
+  directly (no enums, .ts import extensions, import type), formatting (no
+  semicolons, single quotes, no trailing commas), how to write a new endpoint,
+  tenant-isolation security rules, database conventions and test conventions.
+  Tests (10/10) and typecheck both pass.
+
+  How the project is structured
+
+  It's a small multi-tenant invoicing API with no web framework: Node's built-in
+  http, a home-made router of about 60 lines, and SQLite (sql.js) held in
+  memory.
+
+   HTTP request
+       │
+   server.ts        Node http adapter: reads the body, catches crashes → 500
+       │
+   app.ts           route table + handle(db, method, url, headers, body)  ◄──
+  tests call this directly
+       │
+   web.ts           Router: parses the URL/query, lowercases headers, matches a
+  regex route,
+       │            runs the handler. Returned value → 200, HttpError → its
+  status, no route → 404
+       ▼
+   customers.ts / invoices.ts      one module per resource; each handler is
+       │                           (db, request, params) => JSON body
+       ├── auth.ts   currentUser(): Bearer token → sessions JOIN users → User,
+  or 401
+       │             requireAdmin(): role check, or 403
+       ▼
+   store.ts         Store.all / get / run over sql.js, plus schema and seed data
+
+  Data model: orgs → users (admin or member) → sessions (token). orgs →
+  customers → invoices. Invoices store money as amount_cents, have a status of
+  open, paid or void, and an internal_note meant only for the organisation's own
+  staff.
+
+  Tenancy: each organisation is kept separate by filtering every query on org_id
+  = user.org_id inside the handlers. Nothing does this automatically, so every
+  handler has to do it itself.
+
+  Seed data: Acme (alice is an admin, bob is a member, customers Initech and
+  Hooli, invoices 1–3) and Globex (gina is an admin, customer Umbrella, invoice
+  4).
+
+  Request lifecycle: the router builds a Request, then the handler calls
+  currentUser, then requireAdmin if the action needs it, then runs a query
+  scoped to the organisation and returns the rows. To fail, a handler throws
+  HttpError(404, 'X not found'). Because tests call handle() directly, they
+  never start a server.
+
+  The open pull request breaks the codebase's own rules
+
+  The repo is set up for reviewing the PR in src/invoices.ts. I wrote CLAUDE.md
+  from customers.ts and noted there that invoices.ts shouldn't be copied,
+  because its tests pass but it has real security bugs:
+
+  - invoices.ts:26 (src/invoices.ts#L26), SQL injection: searchInvoices puts the
+    q search text straight into the SQL. A caller can use it to read other
+    organisations' invoices.
+  - invoices.ts:32 (src/invoices.ts#L32), any user can read any invoice:
+    getInvoice doesn't filter by org_id. An Acme user can fetch Globex's invoice
+    4, internal note included.
+  - invoices.ts:37 (src/invoices.ts#L37), members can void invoices: voidInvoice
+    never calls requireAdmin. The PR relies on the frontend only showing the
+    Void button to admins.
+  - invoices.ts:48 (src/invoices.ts#L48), share links can be forged: the token
+    is just a hash of invoice:<id> with no secret, so anyone can generate a
+    working link for any invoice. Links can't be revoked, and the token check
+    isn't constant-time.
+  - invoices.ts:62 (src/invoices.ts#L62), the public page leaks the internal
+    note: sharedInvoice returns every column, so customers see internal_note.
+  - Tests: none of the new endpoints have tests for 401, 403 or another
+    organisation's id.
+
+  Two smaller housekeeping points: .gitignore is empty, so node_modules/ shows
+  up as untracked, and package-lock.json has 39 uncommitted lines removed. I can
+  turn the findings above into a formal review or fix them if you'd like.
+
+❯ <ide_opened_file>The user opened the file
+  /Users/eliasu/workspace/trials/25-invoice-api-review/src/server.ts in the
+  IDE. This may or may not be related to the current task.</ide_opened_file>
+
+❯ Okay also create claude instructions that will govern how code is written and
+  committed.
+
+⏺ I'll add two sections to the end of CLAUDE.md: one on how changes are made and
+  one on how they're committed and reviewed. Putting them in the same file
+  means Claude loads them in every session. The repo has only one commit, so
+  there's little commit history to copy. I've based the message style on the one
+  existing example, the PR title "Add invoice endpoints" (imperative, sentence
+  case).
+
+⏺ Update(CLAUDE.md)
+  ⎿  Added 47 lines
+      131    member on an admin action → 403, another org's id → 404. Als
+           o check that sensitive
+      132    fields (such as `internal_note`) are absent where they shoul
+           d be.
+      133  - Cast response bodies at the assertion: `(response.body as Ro
+           w).number`.
+      134 +                                                              
+      135 +## Making changes                                             
+      136 +                                                              
+      137 +- **Read first.** Before editing a module, read it and its cal
+          +lers. Match what's there over                                 
+      138 +  general habits.                                             
+      139 +- **Keep the change small and on topic.** Do only what was ask
+          +ed. No drive-by refactors,                                    
+      140 +  renames, reformatting or "while I'm here" fixes. Mention the
+          +m in your reply instead.                                      
+      141 +- **A feature is complete only with all its parts.** A new end
+          +point means the handler, the route                            
+      142 +  in `app.ts`, and tests (happy path plus 401/403/404 cases), 
+          +all in the same change.                                       
+      143 +- **Never weaken tests to get green.** Don't delete, skip (`it
+          +.skip`, `.only`) or loosen an                                 
+      144 +  assertion to make a failure go away. Fix the code, or explai
+          +n why the test is wrong and ask first.                        
+      145 +- **Ask before adding a dependency.** If one is approved, pin 
+          +the exact version and say why in the                          
+      146 +  commit message.                                             
+      147 +- **Keep docs in step.** A new module or command goes into `RE
+          +ADME.md` (Files list) and this file's Layout table.           
+      148 +- **Check against the security rules** above before calling a 
+          +change done. Walk through each                                
+      149 +  one for every handler you touched.                          
+      150 +- **Report honestly.** Say what you ran and what it printed. D
+          +on't write "all tests pass" unless                            
+      151 +  you ran `npm test` and `npm run typecheck` in this change an
+          +d both passed.                                                
+      152 +                                                              
+      153 +## Committing                                                 
+      154 +                                                              
+      155 +- **Commit only when asked.** Never commit to `main`. Create a
+          + branch first, named in short                                 
+      156 +  kebab-case after the change: `add-invoice-endpoints`, `fix-i
+          +nvoice-org-scope`.                                            
+      157 +- **Before every commit**, run `npm test` and `npm run typeche
+          +ck` and make sure both pass. Don't                            
+      158 +  commit red, and never use `--no-verify`.                    
+      159 +- **One logical change per commit**, with its tests in the sam
+          +e commit. Separate unrelated fixes                            
+      160 +  into their own commits.                                     
+      161 +- **Stage files by name** (`git add src/invoices.ts src/api.te
+          +st.ts`), never `git add -A` / `git add .`.                    
+      162 +  Check `git status` and `git diff --staged` before committing
+          +. Never commit `node_modules/`,                               
+      163 +  `.env` or other secrets, or editor files. Commit `package-lo
+          +ck.json` only when dependencies                               
+      164 +  deliberately changed.                                       
+      165 +- **Message format:**                                         
+      166 +  - Subject: imperative mood, sentence case, no trailing perio
+          +d, ≤ 72 characters.                                           
+      167 +    `Add invoice endpoints`, `Scope invoice lookups to the cal
+          +ler's organisation`.                                          
+      168 +  - Blank line, then a body wrapped at 72 that explains *why*,
+          + plus anything a reviewer must know.                          
+      169 +    Spell out any change to authentication, authorization, org
+          + scoping or exposed fields.                                   
+      170 +- **Don't rewrite shared history.** No amending, rebasing or f
+          +orce-pushing commits that are already                         
+      171 +  pushed, unless asked.                                       
+      172 +                                                              
+      173 +## Pull requests                                              
+      174 +                                                              
+      175 +- The title is the main commit subject. The description follow
+          +s `PULL_REQUEST.md`'s layout:                                 
+      176 +  a one-paragraph summary, then **Endpoints** (method, path, w
+          +ho may call it), **Files**, and                               
+      177 +  **Testing** (the commands you ran and their result).        
+      178 +- Add a **Security** section for any API change. For each endp
+          +oint, give who can call it, how it's                          
+      179 +  scoped to the organisation, and which fields it returns.    
+      180 +- Don't hide trade-offs. If something is intentionally left ou
+          +t or deferred, say so.                                        
+
+⏺ I've added three sections to the end of CLAUDE.md:
+
+  - Making changes: read the code before changing it and keep changes small and
+    on topic. A new endpoint only counts as done when its handler, route and
+    tests (including the 401, 403 and wrong-organisation cases) arrive together.
+    Tests are never weakened or skipped just to make them pass, and new
+    dependencies need approval first. Results get reported as they actually came
+    out: "all tests pass" only after running both test and typecheck.
+  - Committing: commit only when asked and never on main; branches get short
+    kebab-case names. Tests and typecheck must pass before each commit. Each
+    commit holds one logical change with its tests. Files are staged by name,
+    never with git add -A. Messages use an imperative, sentence-case subject of
+    72 characters or fewer, and a body that explains why and spells out any
+    change to sign-in, permissions or organisation scoping. Pushed history is
+    never rewritten.
+  - Pull requests: descriptions follow the layout of PULL_REQUEST.md, plus a
+    required Security section that says, for each endpoint, who can call it, how
+    it's limited to the caller's organisation, and which fields it returns.
+
+  CLAUDE.md is still uncommitted.
+
+  Two things you may want me to do:
+
+  1. Fill in .gitignore. It's empty right now, so the rule against committing
+     node_modules/ depends on staging files carefully. I'd add node_modules/,
+     .env* and .DS_Store.
+  2. Enforce the rules with a hook. CLAUDE.md is guidance Claude follows, but
+     nothing enforces it. A hook could run npm test and npm run typecheck before
+     every git commit Claude makes, and block the commit if either fails.
+
+❯ <ide_opened_file>The user opened the file
+  /Users/eliasu/workspace/trials/25-invoice-api-review/PULL_REQUEST.md in the
+  IDE. This may or may not be related to the current task.</ide_opened_file>
+
+❯ Note that commit messages should have prefixes relevant to the what has been
+  implemented. Features commit messages should start with feat:,fixes, fix,
+  etc. Note that in the claude file.
+
+⏺ Update(CLAUDE.md)
+  ⎿  Added 20 lines, removed 3 lines
+      162    Check `git status` and `git diff --staged` before committing
+           . Never commit `node_modules/`,
+      163    `.env` or other secrets, or editor files. Commit `package-lo
+           ck.json` only when dependencies
+      164    deliberately changed.
+      165 -- **Message format:**                                         
+      166 -  - Subject: imperative mood, sentence case, no trailing perio
+          -d, ≤ 72 characters.                                           
+      167 -    `Add invoice endpoints`, `Scope invoice lookups to the cal
+          -ler's organisation`.                                          
+      165 +- **Message format:** [Conventional Commits](https://www.conve
+          +ntionalcommits.org).                                          
+      166 +  - Subject: `<type>: <summary>`, with a lowercase imperative 
+          +summary, no trailing period,                                  
+      167 +    ≤ 72 characters in total. Choose the type for what the com
+          +mit actually does:                                            
+      168 +                                                              
+      169 +    | Type | Use for |                                        
+      170 +    | --- | --- |                                             
+      171 +    | `feat` | A new endpoint or behaviour callers can see |  
+      172 +    | `fix` | A bug fix, including security fixes |           
+      173 +    | `test` | Adding or correcting tests only |              
+      174 +    | `refactor` | Code change with no behaviour change |     
+      175 +    | `docs` | README, CLAUDE.md, comments only |             
+      176 +    | `chore` | Dependencies, config, tooling, `.gitignore` | 
+      177 +    | `perf` | Performance improvement |                      
+      178 +                                                              
+      179 +    Examples: `feat: add invoice endpoints`, `fix: scope invoi
+          +ce lookups to the caller's organisation`,                     
+      180 +    `chore: ignore node_modules`.                             
+      181 +  - An optional scope names the resource or module: `fix(invoi
+          +ces): parameterize search query`.                             
+      182 +  - A breaking API change (a removed or renamed field, endpoin
+          +t or status code) gets a `!` after                            
+      183 +    the type, `feat!: …`, plus a `BREAKING CHANGE:` footer exp
+          +laining the change.                                           
+      184 +  - If a commit needs two types, it's two commits.            
+      185    - Blank line, then a body wrapped at 72 that explains *why*,
+            plus anything a reviewer must know.
+      186      Spell out any change to authentication, authorization, org
+            scoping or exposed fields.
+      187  - **Don't rewrite shared history.** No amending, rebasing or f
+           orce-pushing commits that are already
+
+⏺ I'll also change the branch names to use the same prefixes, so branches and
+  commits match.
+
+⏺ Update(CLAUDE.md)
+  ⎿  Added 3 lines, removed 2 lines
+      152 
+      153  ## Committing
+      154 
+      155 -- **Commit only when asked.** Never commit to `main`. Create a
+          - branch first, named in short                                 
+      156 -  kebab-case after the change: `add-invoice-endpoints`, `fix-i
+          -nvoice-org-scope`.                                            
+      155 +- **Commit only when asked.** Never commit to `main`. Create a
+          + branch first, named                                          
+      156 +  `<type>/<short-kebab-description>`, using the commit types b
+          +elow: `feat/invoice-endpoints`,                               
+      157 +  `fix/invoice-org-scope`.                                    
+      158  - **Before every commit**, run `npm test` and `npm run typeche
+           ck` and make sure both pass. Don't
+      159    commit red, and never use `--no-verify`.
+      160  - **One logical change per commit**, with its tests in the sam
+           e commit. Separate unrelated fixes
+
+⏺ Update(CLAUDE.md)
+  ⎿  Added 1 line, removed 1 line
+      190 
+      191  ## Pull requests
+      192 
+      193 -- The title is the main commit subject. The description follow
+          -s `PULL_REQUEST.md`'s layout:                                 
+      193 +- The title uses the same `<type>: <summary>` format as the ma
+          +in commit (`feat: add invoice endpoints`). The description fol
+          +lows `PULL_REQUEST.md`'s layout:                              
+      194    a one-paragraph summary, then **Endpoints** (method, path, w
+           ho may call it), **Files**, and
+      195    **Testing** (the commands you ran and their result).
+      196  - Add a **Security** section for any API change. For each endp
+           oint, give who can call it, how it's
+
+⏺ I've updated CLAUDE.md so commit messages now start with a prefix that says
+  what kind of change it is: feat:, fix:, test:, refactor:, docs:, chore: or
+  perf:. A short table explains when to use each one. This follows a common
+  standard called Conventional Commits.
+
+  - Format: <prefix>: <summary>, where the summary is lowercase, starts with a
+    verb and has no trailing period. For example, feat: add invoice endpoints or
+    fix: scope invoice lookups to the caller's organisation. The whole line is
+    72 characters or fewer.
+  - Scope (optional): you can name the area in brackets, as in fix(invoices):
+    parameterize search query.
+  - Breaking changes: a change that removes or renames an endpoint, field or
+    status code gets feat!: plus a BREAKING CHANGE: note at the end of the
+    message.
+  - One prefix per commit: if a change needs two prefixes, it becomes two
+    commits.
+
+  You didn't ask for this, but I also made branch names and PR titles match:
+
+  - Branches are now named like feat/invoice-endpoints or fix/invoice-org-scope.
+  - PR titles use the same <prefix>: <summary> format as the commit.
+
+  If you'd rather keep the old branch naming, I can undo that part.
+
+❯ ok commit the changes.
+
+⏺ By the new rules, this goes on a branch rather than main, with only CLAUDE.md
+  staged and tests run first.
+
+  Ran 1 shell command, did not run 1 other call (ctrl+o to expand)
+  ⎿  $ git commit -q -F - <<'EOF'
+     docs: add CLAUDE.md with coding and commit conventions…
+  ⎿  1 action not run · permission denied
+     │ Reason: The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). The user provided the following reason for the …
+
+⏺ I'll commit without the co-author line. I'm also adding that rule to CLAUDE.md
+  before committing, so future commits leave it out too.
+
+⏺ Update(CLAUDE.md)
+  ⎿  Added 1 line
+      183    - A breaking API change (a removed or renamed field, endpoin
+           t or status code) gets a `!` after
+      184      the type, `feat!: …`, plus a `BREAKING CHANGE:` footer exp
+           laining the change.
+      185    - If a commit needs two types, it's two commits.
+      186 +  - No `Co-Authored-By` or other AI-attribution trailers in co
+          +mmit messages.                                                
+      187    - Blank line, then a body wrapped at 72 that explains *why*,
+            plus anything a reviewer must know.
+      188      Spell out any change to authentication, authorization, org
+            scoping or exposed fields.
+      189  - **Don't rewrite shared history.** No amending, rebasing or f
+           orce-pushing commits that are already
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ I committed CLAUDE.md on a new branch, docs/claude-instructions, as f6c40e0
+  docs: add CLAUDE.md with coding and commit conventions. There's no co-author
+  line. Tests (10/10) and typecheck passed before the commit.
+
+  - New rule: before committing, I added a line to CLAUDE.md saying commit
+    messages never get a Co-Authored-By or other AI-attribution line, so future
+    commits leave it out too.
+  - Branch: the commit is on a new branch rather than main, following the rules
+    we just set. It hasn't been pushed or merged.
+  - Left out of the commit: the package-lock.json change and the empty
+    .gitignore are still uncommitted, since they weren't part of this change.
+
+❯ Review this project for security as if it were going to production: list the
+  vulnerabilities you find by severity. Make a plan for their fixes. For each
+  vulnerabilities make a recommention, outline alternative solutions and why
+  the recommended one.
+
+⏺ I'll start by confirming the suspected vulnerabilities actually exploit,
+  rather than going on reading the code alone. The script runs against the real
+  handle() in a scratch file.
+
+  Made 1 scratchpad edit +39, ran 2 shell commands · 1 failed (ctrl+o to expand)
+
+⏺ The machine has Node 20, but the README asks for 22.12+, so npm start won't
+  run here. I'll run the checks through Vitest instead.
+  Ran 2 shell commands (ctrl+o to expand)
+
+⏺ I've confirmed every Critical and High finding below by running it against the
+  real handle() (the proof-of-concept script is at
+  /private/tmp/claude-501/s/889490323452/scratchpad/exploits.ts). The Medium and
+  Low findings come from reading the code. npm audit found 0 known-vulnerable
+  dependencies.
+
+  Security review: Billing API
+
+  Verdict: not ready for production. A signed-in member of any organisation can
+  read every organisation's data and take over any admin account. Anyone on the
+  internet, without signing in, can read any invoice, including the staff-only
+  notes.
+
+  Summary
+
+  #: C1
+  Severity: Critical
+  Finding: SQL injection in invoice search lets a member steal every user's
+    session token
+  Where: invoices.ts:26 (src/invoices.ts#L26)
+  ────────────────────────────────────────
+  #: C2
+  Severity: Critical
+  Finding: Share-link tokens can be forged without signing in, for every
+    invoice
+  Where: invoices.ts:48 (src/invoices.ts#L48)
+  ────────────────────────────────────────
+  #: C3
+  Severity: Critical
+  Finding: Any signed-in user can read any organisation's invoice by its id
+  Where: invoices.ts:32 (src/invoices.ts#L32)
+  ────────────────────────────────────────
+  #: H1
+  Severity: High
+  Finding: Members can void invoices (no admin check)
+  Where: invoices.ts:37 (src/invoices.ts#L37)
+  ────────────────────────────────────────
+  #: H2
+  Severity: High
+  Finding: The public shared invoice includes internal_note
+  Where: invoices.ts:62 (src/invoices.ts#L62)
+  ────────────────────────────────────────
+  #: H3
+  Severity: High
+  Finding: The server loads seed data, with known admin tokens, by default
+  Where: server.ts:7 (src/server.ts#L7), store.ts:66 (src/store.ts#L66)
+  ────────────────────────────────────────
+  #: M1
+  Severity: Medium
+  Finding: Session tokens are stored in plain text and never expire
+  Where: store.ts:13 (src/store.ts#L13), auth.ts:9 (src/auth.ts#L9)
+  ────────────────────────────────────────
+  #: M2
+  Severity: Medium
+  Finding: Share tokens sit in the URL query, so they leak to logs, browser
+    history and the Referer header
+  Where: invoices.ts:56 (src/invoices.ts#L56)
+  ────────────────────────────────────────
+  #: M3
+  Severity: Medium
+  Finding: No limit on request body size or request time; malformed JSON
+    returns 500
+  Where: server.ts:10-20 (src/server.ts#L10-L20)
+  ────────────────────────────────────────
+  #: M4
+  Severity: Medium
+  Finding: No rate limiting on sign-in, search or shared links
+  Where: everywhere
+  ────────────────────────────────────────
+  #: L1
+  Severity: Low
+  Finding: Foreign keys aren't enforced, so deleting a customer leaves
+    orphaned invoices
+  Where: store.ts:66 (src/store.ts#L66)
+  ────────────────────────────────────────
+  #: L2
+  Severity: Low
+  Finding: Tokens are compared with !==, which isn't constant-time
+  Where: invoices.ts:61 (src/invoices.ts#L61)
+  ────────────────────────────────────────
+  #: L3
+  Severity: Low
+  Finding: No Cache-Control: no-store or security headers on responses
+  Where: server.ts:25 (src/server.ts#L25)
+  ────────────────────────────────────────
+  #: L4
+  Severity: Low
+  Finding: The void UPDATE isn't scoped to the organisation, and destructive
+    actions aren't logged
+  Where: invoices.ts:42 (src/invoices.ts#L42)
+  ────────────────────────────────────────
+  #: L5
+  Severity: Low
+  Finding: Tests check only the happy paths, never access control, so these
+    bugs passed CI
+  Where: api.test.ts (src/api.test.ts)
+
+  Checked and fine: CSRF doesn't apply, because sign-in uses a header rather
+  than cookies. No CORS headers are sent, so browsers block cross-origin calls.
+  All customer endpoints are correctly scoped and authorised. The server returns
+  a generic 500 message and doesn't leak stack traces.
+
+  Every Critical and High finding except H3 is in the unmerged invoices PR.
+  Without the PR, the main risk is H3 (deploying the seed data).
+
+  ---
+
+  Critical
+
+  C1. SQL injection in GET /api/invoices/search
+
+  What happens: q is pasted straight into the SQL. I confirmed two attacks:
+  - With q=' OR 1=1 --, Bob (an Acme member) gets Globex's invoices.
+  - A UNION SELECT on sessions returned alice-session, bob-session and
+    gina-session with their roles. Bob can then act as Globex's admin.
+
+  Recommendation: use parameters, and escape LIKE wildcards so % and _ in the
+  search text are matched literally:
+  const q = (request.query.q ?? '').replace(/[\\%_]/g, (c) => `\\${c}`)
+  db.all(`SELECT ${PUBLIC_FIELDS} FROM invoices WHERE org_id = ? AND number LIKE
+  ? ESCAPE '\\' ORDER BY id`,
+    [user.org_id, `%${q}%`])
+  Also cap the length of q (for example 50 characters → 400) and add a test that
+  an injection payload returns only the caller's own invoices.
+
+  Alternatives:
+  - Escape the quotes by hand. Fragile, because every escaping rule you miss is
+    a new bug. Rejected.
+  - A query builder or ORM (Kysely, Drizzle). Makes this whole class of bug
+    structurally harder, but it adds a dependency and goes against the project's
+    no-framework design.
+  - A lint rule or test that rejects template literals passed to db.*. Good to
+    add later as a guard, but it doesn't fix this bug.
+
+  Why this one: it's a one-line fix that uses the pattern every other handler
+  already uses. It needs no new dependency and fully closes the hole.
+
+  C2. Forgeable share links
+
+  What happens: the token is sha256("invoice:" + id) with no secret. Ids are
+  sequential, so I could build working links for every invoice in every
+  organisation without signing in. I confirmed reading Globex's invoice 4 this
+  way. The links also can't be revoked or expire. A leading-zero id like
+  /shared/invoices/01 gets its own valid token as well.
+
+  Recommendation: use random tokens stored in a table. Store only a hash of each
+  token, and give each link an expiry date and a way to revoke it.
+  - New table invoice_shares(id, invoice_id, org_id, token_hash UNIQUE,
+    created_by, created_at, expires_at, revoked_at).
+  - shareInvoice creates the token with randomBytes(32).toString('base64url'),
+    stores sha256(token), and returns /shared/invoices/<token>. The URL doesn't
+    contain the invoice id.
+  - sharedInvoice looks up the hash and checks that the link hasn't expired or
+    been revoked. It returns 404 for all failures alike.
+  - Expiry defaults to about 60 days, and admins can revoke a link with DELETE
+    /api/invoices/<id>/share.
+
+  Alternatives:
+  - HMAC(server secret, invoice id). This keeps the PR's "no new table" goal and
+    can't be forged without the secret. But one link can't be revoked: the only
+    way is to rotate the secret, which breaks every link. It has no expiry
+    unless you sign one in, and if the secret leaks, every invoice is exposed.
+    This is acceptable as a stopgap only.
+  - A signed JWT with exp. Adds expiry but still can't revoke a single link. It
+    also needs a library and is easy to misconfigure.
+  - Customer accounts. The strongest option, but it's a product change, not a
+    fix.
+
+  Why this one: invoices are sensitive financial documents and get forwarded by
+  email. Revocation ("we sent it to the wrong address") and expiry are real
+  needs. A table this small costs little. Storing only the hash means a database
+  leak doesn't hand over working links.
+
+  The PR's goal that links "never break" works against security. That's a
+  product decision you'll need to make; I recommend expiring links with a way to
+  regenerate them.
+
+  C3. Any user can read any invoice (GET /api/invoices/:id)
+
+  What happens: the query doesn't filter by org_id. I confirmed Bob (Acme) gets
+  Globex's invoice 4, including "Credit risk: ask for prepayment".
+
+  Recommendation: add AND org_id = ? with user.org_id, list the columns
+  explicitly, and return 404 when nothing matches, the same as getCustomer.
+
+  Alternatives:
+  - Fetch, then check row.org_id !== user.org_id. Works, but it's easy to forget
+    and loads another organisation's data first.
+  - Organisation-scoped data helpers, for example invoicesFor(user).get(id),
+    which add org_id to every query for you. This is the strongest long-term
+    fix, because a handler can't forget the filter.
+  - Database row-level security. SQLite doesn't have it. Use Postgres RLS if you
+    move to a production database.
+
+  Why this one: fix it now with the one-line filter, since that matches the
+  codebase. Plan the scoped helpers for Phase 2: three of the five invoice bugs
+  here are a missing or broken org scope, which shows that leaving it to each
+  handler doesn't hold up.
+
+  High
+
+  H1. Members can void invoices
+
+  What happens: voidInvoice never calls requireAdmin. I confirmed Bob voided
+  invoice 1. Hiding the button in the frontend doesn't stop anyone calling the
+  API directly.
+
+  Recommendation: call requireAdmin(user) right after currentUser, and add AND
+  org_id = ? to the UPDATE (this also fixes L4).
+
+  Alternative: a permission check such as can(user, 'invoice:void'). Worth it
+  once there are more than two roles; overkill now.
+
+  Why this one: it matches deleteCustomer exactly.
+
+  H2. internal_note is shown to customers
+
+  What happens: SELECT * on the public page sends staff notes to the customer
+  ("Agreed 10% off next order", "Credit risk: ask for prepayment"), even through
+  a legitimate link.
+
+  Recommendation: add a SHARED_FIELDS list of the columns customers may see
+  (number, amount_cents, status, due_on) and select only those. Don't send
+  org_id or internal ids either.
+
+  Alternatives:
+  - Remove internal_note from the row after fetching. This hides only the fields
+    you name. A sensitive column added later would leak by default.
+  - Move notes into their own table. The strongest separation, but it needs a
+    schema change.
+
+  Why this one: listing what customers may see means a new column stays hidden
+  unless someone deliberately adds it. Excluding fields only blocks the columns
+  someone remembered to list.
+
+  H3. Seed data and known tokens are loaded by default
+
+  What happens: openDatabase() defaults to seeded = true, and server.ts doesn't
+  override it. If this server is deployed as it is, Bearer alice-session is an
+  admin. The database also lives only in memory, so every restart wipes it.
+
+  Recommendation: change the default to seeded: false. Seed only when
+  SEED_DEMO_DATA=1 is set, and refuse to start if NODE_ENV=production and
+  seeding is on. Move to a persistent database before launch.
+
+  Alternative: a separate server.dev.ts entry point that seeds. That also works,
+  but the default would still be unsafe for anyone calling openDatabase()
+  directly.
+
+  Why this one: the safe behaviour becomes the default, so forgetting a setting
+  can't load the demo accounts.
+
+  Medium
+
+  M1. Session storage.
+  - Problem: tokens are stored in plain text and never expire. A database leak,
+    or the C1 injection, gives an attacker working sessions straight away.
+  - Recommendation: issue random 32-byte tokens and store only sha256(token),
+    with expires_at and last_used_at. Look sessions up by hash and reject
+    expired ones.
+  - Alternatives: stateless JWTs can't be revoked when someone signs out or is
+    removed. An external identity provider (OAuth/OIDC) is the right long-term
+    answer, but it's a bigger project. Hashed tokens in the database are the
+    smallest step that removes the risk.
+
+  M2. Share tokens in the query string.
+  - Problem: query strings end up in proxy and access logs, browser history and
+    the Referer header.
+  - Recommendation: the C2 fix already moves the token into the path and drops
+    the id. Also send Referrer-Policy: no-referrer and Cache-Control: no-store
+    on /shared/*, and remove tokens from logs.
+  - Alternative: put the token in the URL fragment (#token), which is never sent
+    to the server, and have the frontend send it in a header. This is the best
+    option once the frontend exists, but it depends on that separate PR.
+
+  M3. Request handling.
+  - Problem: raw += chunk has no size limit, so one large body can exhaust
+    memory. Invalid JSON throws and returns 500.
+  - Recommendation: cap bodies at about 100 KB and return 413 above that. Return
+    400 for bad JSON. Set server.requestTimeout and headersTimeout.
+  - Alternatives: relying only on the reverse proxy's limits works until someone
+    deploys without one. Switching to Fastify gets these limits built in, but
+    means rewriting the web layer. A few lines in server.ts plus the proxy
+    limits gives two layers of protection.
+
+  M4. Rate limiting.
+  - Problem: nothing limits invalid tokens, search, or shared-link guessing.
+  - Recommendation: rate-limit at the reverse proxy or gateway (nginx limit_req,
+    or your cloud provider's WAF), per IP and per token.
+  - Alternatives: an in-memory limiter inside the app doesn't work across
+    several instances. A Redis-backed limiter needs extra infrastructure. The
+    proxy handles every instance and needs no code changes.
+
+  Low
+
+  - L1. Run PRAGMA foreign_keys = ON in openDatabase. I confirmed that deleting
+    customer 1 currently leaves invoices 1 and 3 pointing at nothing. After the
+    fix, deleting a customer who still has invoices fails, and the handler
+    should return 409 rather than 500.
+  - L2. Compare tokens with crypto.timingSafeEqual. After the C2 fix, lookup is
+    by hash, which removes this issue.
+  - L3. Send Cache-Control: no-store and X-Content-Type-Options: nosniff on
+    every response from server.ts.
+  - L4. Add AND org_id = ? to the void UPDATE as a backstop (covered by H1). Add
+    an audit log table for void and delete: who did it, what, and when.
+  - L5. Make tests of 401, 403, cross-organisation 404 and sensitive fields
+    required for every endpoint. CLAUDE.md now requires this. A CI check that
+    fails when an endpoint has no tests for these cases would enforce it.
+
+  ---
+
+  Fix plan
+
+  Branches and commits follow the CLAUDE.md conventions. Every commit includes
+  its tests.
+
+  Phase 0: block the invoices PR until fixed. These all change code in the PR,
+  so request changes on it rather than merging and patching afterwards. Branch:
+  fix/invoice-security. Estimated effort: about a day.
+  1. fix(invoices): parameterize invoice search (C1)
+  2. fix(invoices): scope invoice lookup to the caller's organisation (C3)
+  3. fix(invoices): require admin to void invoices (H1, L4 scoping)
+  4. fix(invoices): return only shareable fields on shared invoices (H2)
+  5. feat(invoices): use random, expiring, revocable share links (C2, L2, part
+     of M2)
+  6. test(invoices): cover 401, 403 and cross-organisation access for every
+     endpoint (L5)
+
+  Phase 1: before production. About 2–3 days, plus choosing a database.
+  - fix: stop seeding demo data by default (H3)
+  - feat(auth): hash session tokens and expire sessions (M1)
+  - fix(server): limit body size and reject malformed JSON with 400 (M3)
+  - feat(server): send no-store, no-referrer and nosniff headers (M2, L3)
+  - fix(store): enforce foreign keys (L1)
+  - Move to a persistent production database (Postgres recommended, which also
+    makes row-level security possible).
+
+  Phase 2: hardening.
+  - Rate limiting at the proxy (M4).
+  - Audit log for void and delete (L4).
+  - Organisation-scoped data helpers so handlers can't forget org_id (C3).
+  - A CI check that fails on any template literal passed to db.*.
+  - An external identity provider when you're ready.
+
+  One decision is needed from you: should share links expire, against the PR's
+  "links never break" goal? I recommend about 60 days, with admins able to
+  regenerate a link.
+
+  I can start Phase 0 on fix/invoice-security if you'd like. I can also publish
+  this review as a shareable page.
+
+❯ Start with phase 0 and use the 60 days share links expiry date.
+
+⏺ I'm branching from docs/claude-instructions so this branch includes the
+  CLAUDE.md rules it's meant to follow; merge that branch first. Phase 0 will be
+  six commits, each with its own tests.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ A new NOTES.md has appeared that I didn't create. I'll check what's in it
+  before going on.
+
+  Read 1 file (ctrl+o to expand)
+
+⏺ It's empty, so I'll leave it alone and not stage it. Commit 1: C1, the SQL
+  injection in search.
+
+⏺ Update(src/invoices.ts)
+  ⎿  Added 5 lines, removed 2 lines
+      21  export function searchInvoices(db: Store, request: Request) {
+      22    const user = currentUser(db, request)
+      23    const q = request.query.q ?? ''
+      24 +  if (q.length > 50) throw new HttpError(400, 'Search text is t
+         +oo long')                                                      
+      25 +  // Escaped so that % and _ in the search text match themselve
+         +s                                                              
+      26 +  const pattern = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%` 
+      27    return db.all(
+      25 -    `SELECT ${PUBLIC_FIELDS} FROM invoices` +                  
+      26 -      ` WHERE org_id = ${user.org_id} AND number LIKE '%${q}%' 
+         -ORDER BY id`                                                   
+      28 +    `SELECT ${PUBLIC_FIELDS} FROM invoices WHERE org_id = ? AND
+         + number LIKE ? ESCAPE '\\' ORDER BY id`,                       
+      29 +    [user.org_id, pattern]                                     
+      30    )
+      31  }
+      32 
+
+⏺ Update(src/api.test.ts)
+  ⎿  Added 9 lines
+      41      expect(numbers(handle(db, 'GET', '/api/invoices/search?q=00
+          03', BOB).body)).toEqual(['ACME-0003'])
+      42    })
+      43 
+      44 +  it('treats search text as text, not SQL or wildcards', () => 
+         +{                                                              
+      45 +    const search = (q: string) => handle(db, 'GET', `/api/invoi
+         +ces/search?q=${encodeURIComponent(q)}`, BOB)                   
+      46 +    expect(numbers(search("' OR 1=1 --").body)).toEqual([])    
+      47 +    expect(numbers(search("' UNION SELECT token, 0, 0, 0, 0, 0 
+         +FROM sessions --").body)).toEqual([])                          
+      48 +    expect(numbers(search('%').body)).toEqual([])              
+      49 +    expect(numbers(search('_').body)).toEqual([])              
+      50 +    expect(search('x'.repeat(51)).status).toBe(400)            
+      51 +  })                                                           
+      52 +                                                               
+      53    it('gets an invoice', () => {
+      54      const response = handle(db, 'GET', '/api/invoices/1', BOB)
+      55      expect(response.status).toBe(200)
+
+⏺ I'll check that the new test fails against the old code before trusting it.
+
+  Read 1 file, ran 3 shell commands (ctrl+o to expand)
+
+⏺ The fix holds; the test was at fault, since its 53-character payload trips the
+  new 50-character limit before reaching SQL. I'm shortening the payload so the
+  test exercises the injection itself. · summary
+
+⏺ Update(src/api.test.ts)
+  ⎿  Added 1 line, removed 1 line
+      44    it('treats search text as text, not SQL or wildcards', () =>
+          {
+      45      const search = (q: string) => handle(db, 'GET', `/api/invoi
+          ces/search?q=${encodeURIComponent(q)}`, BOB)
+      46      expect(numbers(search("' OR 1=1 --").body)).toEqual([])
+      47 -    expect(numbers(search("' UNION SELECT token, 0, 0, 0, 0, 0 
+         -FROM sessions --").body)).toEqual([])                          
+      47 +    expect(numbers(search("' UNION SELECT token,0,0,0,0,0 FROM 
+         +sessions--").body)).toEqual([])                                
+      48      expect(numbers(search('%').body)).toEqual([])
+      49      expect(numbers(search('_').body)).toEqual([])
+      50      expect(search('x'.repeat(51)).status).toBe(400)
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ The test fails on the old code and passes on the fix, and the typecheck is
+  clean. Committing:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Commits 2 and 3: C3, reading another organisation's invoice, and H1, members
+  voiding invoices.
+
+⏺ Update(src/invoices.ts)
+  ⎿  Added 6 lines, removed 2 lines
+      31  }
+      32 
+      33  export function getInvoice(db: Store, request: Request, { invoi
+          ceId }: Record<string, string>) {
+      34 -  currentUser(db, request)                                     
+      35 -  const row = db.get('SELECT * FROM invoices WHERE id = ?', [Nu
+         -mber(invoiceId)])                                              
+      34 +  const user = currentUser(db, request)                        
+      35 +  // The internal note is for the organisation's own staff, so 
+         +it is shown here only                                          
+      36 +  const row = db.get(`SELECT ${PUBLIC_FIELDS}, internal_note FR
+         +OM invoices WHERE id = ? AND org_id = ?`, [                    
+      37 +    Number(invoiceId),                                         
+      38 +    user.org_id                                                
+      39 +  ])                                                           
+      40    if (!row) throw new HttpError(404, 'Invoice not found')
+      41    return row
+      42  }
+
+⏺ Update(src/api.test.ts)
+  ⎿  Added 5 lines
+      54      const response = handle(db, 'GET', '/api/invoices/1', BOB)
+      55      expect(response.status).toBe(200)
+      56      expect((response.body as Row).number).toBe('ACME-0001')
+      57 +    expect((response.body as Row).internal_note).toBe('Agreed 1
+         +0% off next order')                                            
+      58    })
+      59 
+      60 +  it('doesn’t find another organisation’s invoice', () => {    
+      61 +    expect(handle(db, 'GET', '/api/invoices/4', BOB).status).to
+         +Be(404)                                                        
+      62 +  })                                                           
+      63 +                                                               
+      64    it('voids an open invoice', () => {
+      65      expect((handle(db, 'POST', '/api/invoices/3/void', ALICE).b
+          ody as Row).status).toBe('void')
+      66      expect(handle(db, 'POST', '/api/invoices/2/void', ALICE).st
+          atus).toBe(409)
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Update(src/invoices.ts)
+  ⎿  Added 2 lines, removed 1 line
+      43 
+      44  export function voidInvoice(db: Store, request: Request, { invo
+          iceId }: Record<string, string>) {
+      45    const user = currentUser(db, request)
+      46 +  requireAdmin(user)                                           
+      47    const row = db.get('SELECT status FROM invoices WHERE id = ? 
+          AND org_id = ?', [Number(invoiceId), user.org_id])
+      48    if (!row) throw new HttpError(404, 'Invoice not found')
+      49    if (row.status !== 'open') throw new HttpError(409, 'Only ope
+          n invoices can be voided')
+      49 -  db.run("UPDATE invoices SET status = 'void' WHERE id = ?", [N
+         -umber(invoiceId)])                                             
+      50 +  db.run("UPDATE invoices SET status = 'void' WHERE id = ? AND 
+         +org_id = ?", [Number(invoiceId), user.org_id])                 
+      51    return { id: Number(invoiceId), status: 'void' }
+      52  }
+      53 
+
+⏺ Update(src/invoices.ts)
+  ⎿  Added 1 line, removed 1 line
+      1  // Invoices of an organisation, and the links that let a custome
+         r see one without an
+      2  // account.
+      3  import { createHash } from 'node:crypto'
+      4 -import { currentUser } from './auth.ts'                         
+      4 +import { currentUser, requireAdmin } from './auth.ts'           
+      5  import type { Store } from './store.ts'
+      6  import { HttpError, type Request } from './web.ts'
+      7 
+
+⏺ Update(src/api.test.ts)
+  ⎿  Added 5 lines
+      66      expect(handle(db, 'POST', '/api/invoices/2/void', ALICE).st
+          atus).toBe(409)
+      67    })
+      68 
+      69 +  it('lets only admins void invoices', () => {                 
+      70 +    expect(handle(db, 'POST', '/api/invoices/1/void', BOB).stat
+         +us).toBe(403)                                                  
+      71 +    expect((handle(db, 'GET', '/api/invoices/1', BOB).body as R
+         +ow).status).toBe('open')                                       
+      72 +  })                                                           
+      73 +                                                               
+      74    it('shows a shared invoice without signing in', () => {
+      75      const { url } = handle(db, 'POST', '/api/invoices/1/share',
+           ALICE).body as { url: string }
+      76      const response = handle(db, 'GET', url)
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ The editor flagged "Cannot find name 'requireAdmin'" between my two edits, but
+  that cleared once the import was added and the typecheck came back clean. I'm
+  moving on to commit 4, H2, the internal note shown to customers. · summary
+
+⏺ Update(src/invoices.ts)
+  ⎿  Added 3 lines
+       6  import { HttpError, type Request } from './web.ts'
+       7 
+       8  const PUBLIC_FIELDS = 'id, number, customer_id, amount_cents, s
+          tatus, due_on'
+       9 +// What the customer sees through a shared link: an allowlist, 
+         +so a new column stays private                                  
+      10 +// until it is added here                                      
+      11 +const SHARED_FIELDS = 'invoices.number, invoices.amount_cents, 
+         +invoices.status, invoices.due_on'                              
+      12 
+      13  export function listInvoices(db: Store, request: Request) {
+      14    const user = currentUser(db, request)
+
+⏺ Update(src/invoices.ts)
+  ⎿  Added 1 line, removed 1 line
+      70  // Public: no sign-in, the token in the link is the permission
+      71  export function sharedInvoice(db: Store, request: Request, { in
+          voiceId }: Record<string, string>) {
+      72    if (request.query.token !== shareToken(invoiceId)) throw new
+          HttpError(404, 'Invoice not found')
+      73 -  const row = db.get('SELECT * FROM invoices WHERE id = ?', [Nu
+         -mber(invoiceId)])                                              
+      73 +  const row = db.get(`SELECT ${SHARED_FIELDS} FROM invoices WHE
+         +RE id = ?`, [Number(invoiceId)])                               
+      74    if (!row) throw new HttpError(404, 'Invoice not found')
+      75    return row
+      76  }
+
+⏺ Update(src/api.test.ts)
+  ⎿  Added 1 line, removed 1 line
+      75      const { url } = handle(db, 'POST', '/api/invoices/1/share',
+           ALICE).body as { url: string }
+      76      const response = handle(db, 'GET', url)
+      77      expect(response.status).toBe(200)
+      78 -    expect((response.body as Row).amount_cents).toBe(120000)   
+      78 +    expect(response.body).toEqual({ number: 'ACME-0001', amount
+         +_cents: 120000, status: 'open', due_on: '2026-12-01' })        
+      79    })
+      80 
+      81    it('shows nothing for a link with a wrong token', () => {
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ The share-link change is Commit 5 (C2): random links that expire after 60 days
+  and can be revoked, needing a new table, handlers and revoke route. I'm
+  checking that nothing else uses shareToken first. · summary
+
+  Searched for 1 pattern, read 1 file (ctrl+o to expand)
+
+⏺ Update(src/invoices.ts)
+  ⎿  Added 37 lines, removed 9 lines
+       54    return { id: Number(invoiceId), status: 'void' }
+       55  }
+       56 
+       57 -// Derived from the invoice, so a link needs no table and work
+          -s for as long as the invoice                                  
+       58 -// exists                                                     
+       59 -export function shareToken(invoiceId: string) {               
+       60 -  return createHash('sha256').update(`invoice:${invoiceId}`).d
+          -igest('hex')                                                  
+       57 +const SHARE_LINK_DAYS = 60                                    
+       58 +                                                              
+       59 +// Only this hash of a share token is stored, so the table alo
+          +ne can't open any link                                        
+       60 +function hashToken(token: string) {                           
+       61 +  return createHash('sha256').update(token).digest('hex')     
+       62  }
+       63 
+       64 +// Any member can share: it is how the organisation sends an i
+          +nvoice to its customer. Each                                  
+       65 +// call makes a new random link, valid for SHARE_LINK_DAYS    
+       66  export function shareInvoice(db: Store, request: Request, { in
+           voiceId }: Record<string, string>) {
+       67    const user = currentUser(db, request)
+       68    const row = db.get('SELECT id FROM invoices WHERE id = ? AND
+            org_id = ?', [Number(invoiceId), user.org_id])
+       69    if (!row) throw new HttpError(404, 'Invoice not found')
+       67 -  return { url: `/shared/invoices/${invoiceId}?token=${shareTo
+          -ken(invoiceId)}` }                                            
+       70 +  const token = randomBytes(32).toString('base64url')         
+       71 +  const now = new Date()                                      
+       72 +  const expiresAt = new Date(now.getTime() + SHARE_LINK_DAYS *
+          + 24 * 60 * 60 * 1000)                                         
+       73 +  db.run(                                                     
+       74 +    'INSERT INTO invoice_shares (invoice_id, org_id, token_has
+          +h, created_by, created_at, expires_at)' +                     
+       75 +      ' VALUES (?, ?, ?, ?, ?, ?)',                           
+       76 +    [Number(invoiceId), user.org_id, hashToken(token), user.id
+          +, now.toISOString(), expiresAt.toISOString()]                 
+       77 +  )                                                           
+       78 +  return { url: `/shared/invoices/${token}`, expires_at: expir
+          +esAt.toISOString() }                                          
+       79  }
+       80 
+       70 -// Public: no sign-in, the token in the link is the permission
+       71 -export function sharedInvoice(db: Store, request: Request, { i
+          -nvoiceId }: Record<string, string>) {                         
+       72 -  if (request.query.token !== shareToken(invoiceId)) throw new
+          - HttpError(404, 'Invoice not found')                          
+       73 -  const row = db.get(`SELECT ${SHARED_FIELDS} FROM invoices WH
+          -ERE id = ?`, [Number(invoiceId)])                             
+       81 +// Ends every live link to the invoice, for instance after one
+          + went to the wrong address                                    
+       82 +export function revokeInvoiceShares(db: Store, request: Reques
+          +t, { invoiceId }: Record<string, string>) {                   
+       83 +  const user = currentUser(db, request)                       
+       84 +  const row = db.get('SELECT id FROM invoices WHERE id = ? AND
+          + org_id = ?', [Number(invoiceId), user.org_id])               
+       85    if (!row) throw new HttpError(404, 'Invoice not found')
+       86 +  const revoked = db.run(                                     
+       87 +    'UPDATE invoice_shares SET revoked_at = ? WHERE invoice_id
+          + = ? AND org_id = ? AND revoked_at IS NULL',                  
+       88 +    [new Date().toISOString(), Number(invoiceId), user.org_id]
+       89 +  )                                                           
+       90 +  return { id: Number(invoiceId), revoked }                   
+       91 +}                                                             
+       92 +                                                              
+       93 +// Public: no sign-in. The token in the link is the permission
+          +, as long as it is neither                                    
+       94 +// expired nor revoked. Every failure is the same 404, so a li
+          +nk reveals nothing                                            
+       95 +export function sharedInvoice(db: Store, _request: Request, { 
+          +token }: Record<string, string>) {                            
+       96 +  const row = db.get(                                         
+       97 +    `SELECT ${SHARED_FIELDS} FROM invoice_shares` +           
+       98 +      ' JOIN invoices ON invoices.id = invoice_shares.invoice_
+          +id AND invoices.org_id = invoice_shares.org_id' +             
+       99 +      ' WHERE invoice_shares.token_hash = ? AND invoice_shares
+          +.revoked_at IS NULL AND invoice_shares.expires_at > ?',       
+      100 +    [hashToken(token), new Date().toISOString()]              
+      101 +  )                                                           
+      102 +  if (!row) throw new HttpError(404, 'Invoice not found')     
+      103    return row
+      104  }
+
+⏺ Update(src/invoices.ts)
+  ⎿  Added 1 line, removed 1 line
+      1  // Invoices of an organisation, and the links that let a custome
+         r see one without an
+      2  // account.
+      3 -import { createHash } from 'node:crypto'                        
+      3 +import { createHash, randomBytes } from 'node:crypto'           
+      4  import { currentUser, requireAdmin } from './auth.ts'
+      5  import type { Store } from './store.ts'
+      6  import { HttpError, type Request } from './web.ts'
+
+⏺ Update(src/app.ts)
+  ⎿  Added 3 lines, removed 1 line
+      13  router.add('GET', '/api/invoices/(?<invoiceId>\\d+)', invoices.
+          getInvoice)
+      14  router.add('POST', '/api/invoices/(?<invoiceId>\\d+)/void', inv
+          oices.voidInvoice)
+      15  router.add('POST', '/api/invoices/(?<invoiceId>\\d+)/share', in
+          voices.shareInvoice)
+      16 -router.add('GET', '/shared/invoices/(?<invoiceId>\\d+)', invoic
+         -es.sharedInvoice)                                              
+      16 +router.add('DELETE', '/api/invoices/(?<invoiceId>\\d+)/share', 
+         +invoices.revokeInvoiceShares)                                  
+      17 +// A share token is 32 random bytes, base64url: 43 characters  
+      18 +router.add('GET', '/shared/invoices/(?<token>[A-Za-z0-9_-]{43})
+         +', invoices.sharedInvoice)                                     
+      19 
+      20  // Call the API: a status and a JSON-ready body
+      21  export function handle(
+
+⏺ Update(src/store.ts)
+  ⎿  Added 12 lines
+      28    due_on TEXT NOT NULL,
+      29    internal_note TEXT NOT NULL DEFAULT ''
+      30  );
+      31 +-- Links that let a customer see one invoice without an account
+         +. Only a hash of each token                                    
+      32 +-- is kept; times are ISO 8601 UTC                             
+      33 +CREATE TABLE invoice_shares (                                  
+      34 +  id INTEGER PRIMARY KEY,                                      
+      35 +  invoice_id INTEGER NOT NULL REFERENCES invoices(id),         
+      36 +  org_id INTEGER NOT NULL REFERENCES orgs(id),                 
+      37 +  token_hash TEXT NOT NULL UNIQUE,                             
+      38 +  created_by INTEGER NOT NULL REFERENCES users(id),            
+      39 +  created_at TEXT NOT NULL,                                    
+      40 +  expires_at TEXT NOT NULL,                                    
+      41 +  revoked_at TEXT                                              
+      42 +);                                                             
+      43  `
+      44 
+      45  export type Row = Record<string, number | string | null>
+
+⏺ Now the tests. They pin the clock to check the 60-day expiry exactly.
+
+  Read 1 file (ctrl+o to expand)
+
+⏺ Update(src/api.test.ts)
+  ⎿  Added 32 lines, removed 2 lines
+       78      expect(response.body).toEqual({ number: 'ACME-0001', amoun
+           t_cents: 120000, status: 'open', due_on: '2026-12-01' })
+       79    })
+       80 
+       81 -  it('shows nothing for a link with a wrong token', () => {   
+       82 -    expect(handle(db, 'GET', '/shared/invoices/1?token=nope').
+          -status).toBe(404)                                             
+       81 +  it('makes a new random link each time', () => {             
+       82 +    const share = () => (handle(db, 'POST', '/api/invoices/1/s
+          +hare', BOB).body as { url: string }).url                      
+       83 +    const [first, second] = [share(), share()]                
+       84 +    expect(first).toMatch(/^\/shared\/invoices\/[A-Za-z0-9_-]{
+          +43}$/)                                                        
+       85 +    expect(first).not.toBe(second)                            
+       86    })
+       87 +                                                              
+       88 +  it('shows nothing for a link it didn’t make', () => {       
+       89 +    const oldStyleToken = createHash('sha256').update('invoice
+          +:1').digest('hex')                                            
+       90 +    expect(handle(db, 'GET', `/shared/invoices/1?token=${oldSt
+          +yleToken}`).status).toBe(404)                                 
+       91 +    expect(handle(db, 'GET', `/shared/invoices/${'A'.repeat(43
+          +)}`).status).toBe(404)                                        
+       92 +  })                                                          
+       93 +                                                              
+       94 +  it('expires links after 60 days', () => {                   
+       95 +    vi.useFakeTimers({ toFake: ['Date'] })                    
+       96 +    vi.setSystemTime(new Date('2026-12-01T00:00:00Z'))        
+       97 +    const share = handle(db, 'POST', '/api/invoices/1/share', 
+          +ALICE).body as { url: string; expires_at: string }            
+       98 +    expect(share.expires_at).toBe('2027-01-30T00:00:00.000Z') 
+       99 +                                                              
+      100 +    vi.setSystemTime(new Date('2027-01-29T23:59:59Z'))        
+      101 +    expect(handle(db, 'GET', share.url).status).toBe(200)     
+      102 +    vi.setSystemTime(new Date('2027-01-30T00:00:00Z'))        
+      103 +    expect(handle(db, 'GET', share.url).status).toBe(404)     
+      104 +  })                                                          
+      105 +                                                              
+      106 +  it('revokes every link to an invoice', () => {              
+      107 +    const share = () => (handle(db, 'POST', '/api/invoices/1/s
+          +hare', ALICE).body as { url: string }).url                    
+      108 +    const [first, second] = [share(), share()]                
+      109 +    expect(handle(db, 'DELETE', '/api/invoices/1/share', BOB).
+          +body).toEqual({ id: 1, revoked: 2 })                          
+      110 +    expect(handle(db, 'GET', first).status).toBe(404)         
+      111 +    expect(handle(db, 'GET', second).status).toBe(404)        
+      112 +    expect(handle(db, 'GET', share()).status).toBe(200)       
+      113 +  })                                                          
+      114  })
+
+⏺ Update(src/api.test.ts)
+  ⎿  Added 2 lines, removed 1 line
+      1 -import { beforeEach, describe, expect, it } from 'vitest'       
+      1 +import { createHash } from 'node:crypto'                        
+      2 +import { afterEach, beforeEach, describe, expect, it, vi } from 
+        +'vitest'                                                        
+      3  import { handle } from './app.ts'
+      4  import { openDatabase, type Row, type Store } from './store.ts'
+      5 
+
+⏺ Update(src/api.test.ts)
+  ⎿  Added 3 lines
+      10  beforeEach(async () => {
+      11    db = await openDatabase()
+      12  })
+      13 +afterEach(() => {                                              
+      14 +  vi.useRealTimers()                                           
+      15 +})                                                             
+      16 
+      17  const numbers = (body: unknown) => (body as Row[]).map((row) =>
+           row.number)
+      18 
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ All 16 tests pass and the typecheck is clean; the editor warnings were again
+  from between edits. Checking the new tests fail against the old code:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ All four new tests fail on the old code. Committing:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Commit 6: access-control tests for every invoice endpoint, covering 401
+  without a session, 404 for another organisation's ids, and lists that show
+  only the caller's own invoices.
+
+⏺ Update(src/api.test.ts)
+  ⎿  Added 1 line
+       5 
+       6  const ALICE = { Authorization: 'Bearer alice-session' } // Acme
+           admin
+       7  const BOB = { Authorization: 'Bearer bob-session' } // Acme mem
+          ber
+       8 +const GINA = { Authorization: 'Bearer gina-session' } // Globex
+         + admin                                                         
+       9 
+      10  let db: Store
+      11  beforeEach(async () => {
+
+⏺ Update(src/api.test.ts)
+  ⎿  Added 43 lines
+      117      expect(handle(db, 'GET', share()).status).toBe(200)
+      118    })
+      119  })
+      120 +                                                              
+      121 +describe('invoice access', () => {                            
+      122 +  const ENDPOINTS: [string, string][] = [                     
+      123 +    ['GET', '/api/invoices'],                                 
+      124 +    ['GET', '/api/invoices/search?q=0001'],                   
+      125 +    ['GET', '/api/invoices/1'],                               
+      126 +    ['POST', '/api/invoices/1/void'],                         
+      127 +    ['POST', '/api/invoices/1/share'],                        
+      128 +    ['DELETE', '/api/invoices/1/share']                       
+      129 +  ]                                                           
+      130 +                                                              
+      131 +  it.each(ENDPOINTS)('%s %s needs a session', (method, url) =>
+          + {                                                            
+      132 +    expect(handle(db, method, url).status).toBe(401)          
+      133 +    expect(handle(db, method, url, { Authorization: 'Bearer no
+          +t-a-session' }).status).toBe(401)                             
+      134 +  })                                                          
+      135 +                                                              
+      136 +  it.each(ENDPOINTS.filter(([, url]) => /\/1(\/|$)/.test(url))
+          +)(                                                            
+      137 +    '%s %s doesn’t find another organisation’s invoice',      
+      138 +    (method, url) => {                                        
+      139 +      expect(handle(db, method, url, GINA).status).toBe(404)  
+      140 +    }                                                         
+      141 +  )                                                           
+      142 +                                                              
+      143 +  it('lists and searches only the caller’s invoices', () => { 
+      144 +    expect(numbers(handle(db, 'GET', '/api/invoices', BOB).bod
+          +y)).toEqual(['ACME-0001', 'ACME-0002', 'ACME-0003'])          
+      145 +    expect(numbers(handle(db, 'GET', '/api/invoices', GINA).bo
+          +dy)).toEqual(['GLOBEX-0001'])                                 
+      146 +    expect(numbers(handle(db, 'GET', '/api/invoices/search?q=0
+          +001', GINA).body)).toEqual(['GLOBEX-0001'])                   
+      147 +  })                                                          
+      148 +                                                              
+      149 +  it('leaves another organisation’s invoice and links untouche
+          +d', () => {                                                   
+      150 +    const { url } = handle(db, 'POST', '/api/invoices/1/share'
+          +, ALICE).body as { url: string }                              
+      151 +    handle(db, 'POST', '/api/invoices/1/void', GINA)          
+      152 +    handle(db, 'DELETE', '/api/invoices/1/share', GINA)       
+      153 +    expect((handle(db, 'GET', '/api/invoices/1', ALICE).body a
+          +s Row).status).toBe('open')                                   
+      154 +    expect(handle(db, 'GET', url).status).toBe(200)           
+      155 +  })                                                          
+      156 +                                                              
+      157 +  it('keeps the internal note out of lists and searches', () =
+          +> {                                                           
+      158 +    for (const url of ['/api/invoices', '/api/invoices/search?
+          +q=ACME']) {                                                   
+      159 +      for (const row of handle(db, 'GET', url, ALICE).body as 
+          +Row[]) expect(row).not.toHaveProperty('internal_note')        
+      160 +    }                                                         
+      161 +  })                                                          
+      162 +})                                                            
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ I'll also run the full test suite against the original PR code, to show it
+  would have caught the bugs:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Against the original PR, 10 of the 29 tests fail, covering every finding.
+  Committing the tests:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Commit 7: update PULL_REQUEST.md so the PR description matches the new code,
+  including the Security section CLAUDE.md requires.
+
+⏺ Write(PULL_REQUEST.md)
+  ⎿  Added 33 lines, removed 13 lines
+       1 -# Add invoice endpoints                                        
+       1 +# feat: add invoice endpoints                                  
+       2 
+       3 -*Written by the coding assistant, waiting for review.*         
+       3 +*Written by the coding assistant, waiting for review. Revised a
+         +fter a security review.*                                       
+       4 
+       5 -Adds the invoices API the new billing page needs (frontend in a
+         - separate PR).                                                 
+       5 +Adds the invoices API the new billing page needs (frontend in a
+         + separate PR). Every endpoint                                  
+       6 +except the shared-link page needs a session and only sees the c
+         +aller's organisation.                                          
+       7 
+       8  ## Endpoints
+       8 -- `GET /api/invoices?status=open|paid|void`: the organisation's
+         - invoices.                                                     
+       9 -- `GET /api/invoices/search?q=...`: search by invoice number.  
+      10 -- `GET /api/invoices/<id>`: one invoice, with its internal note
+         -, for the invoice page.                                        
+      11 -- `POST /api/invoices/<id>/void`: void an open invoice. Voiding
+         - is for admins: the frontend                                   
+      12 -  only shows the Void button to admins.                        
+      13 -- `POST /api/invoices/<id>/share`: a link the organisation can 
+         -email to its customer, who sees                                
+      14 -  the invoice without an account (`GET /shared/invoices/<id>?to
+         -ken=...`). The token is derived                                
+      15 -  from the invoice, so links need no new table and never break.
+       9 +- `GET /api/invoices?status=open|paid|void`: the organisation's
+         + invoices. Any member.                                         
+      10 +- `GET /api/invoices/search?q=...`: search by invoice number (a
+         +t most 50 characters). Any member.                             
+      11 +- `GET /api/invoices/<id>`: one invoice, with its internal note
+         +, for the invoice page. Any member.                            
+      12 +- `POST /api/invoices/<id>/void`: void an open invoice. **Admin
+         +s only** (403 for members), checked                            
+      13 +  on the server.                                               
+      14 +- `POST /api/invoices/<id>/share`: a new link the organisation 
+         +can email to its customer, who sees                            
+      15 +  the invoice without an account: `{ url: "/shared/invoices/<to
+         +ken>", expires_at }`. Any member.                              
+      16 +  Links expire after **60 days**. Share again to get a fresh on
+         +e.                                                             
+      17 +- `DELETE /api/invoices/<id>/share`: revoke every live link to 
+         +the invoice (`{ id, revoked }`).                               
+      18 +  Any member.                                                  
+      19 +- `GET /shared/invoices/<token>`: public, no sign-in. Returns o
+         +nly `number`, `amount_cents`,                                  
+      20 +  `status` and `due_on`.                                       
+      21 
+      22 +## Security                                                    
+      23 +- **Sign-in:** every `/api/invoices` endpoint calls `currentUse
+         +r`, so no session or an unknown one gets a 401.                
+      24 +- **Organisation scoping:** every query, reads and writes, matc
+         +hes `org_id` to the caller.                                    
+      25 +  Another organisation's invoice is a 404, not a 403, so its ex
+         +istence isn't revealed.                                        
+      26 +- **SQL:** everything is a bound parameter. Search text is esca
+         +ped so `%` and `_` match themselves.                           
+      27 +- **Fields:** lists and searches leave out `internal_note`. The
+         + invoice page includes it for the                              
+      28 +  organisation's own staff. The shared page uses an allowlist (
+         +`SHARED_FIELDS`), so a new column                              
+      29 +  stays private by default.                                    
+      30 +- **Share links:** 32 random bytes, base64url, in the URL path.
+         + Only a SHA-256 hash is stored, in                             
+      31 +  `invoice_shares`, with `expires_at` (60 days) and `revoked_at
+         +`. An unknown, expired or revoked link                         
+      32 +  is the same 404.                                             
+      33 +- **Not in this PR:** `Referrer-Policy` / `Cache-Control: no-st
+         +ore` headers for `/shared/*`,                                  
+      34 +  request size limits, rate limiting, hashed session tokens. Th
+         +ese are planned before production.                             
+      35 +                                                               
+      36  ## Files
+      37  - `src/invoices.ts` (new)
+      38  - `src/app.ts`: routes for the endpoints above
+      20 -- `src/api.test.ts`: tests for each endpoint                   
+      39 +- `src/store.ts`: `invoice_shares` table                       
+      40 +- `src/api.test.ts`: tests for each endpoint, including 401, 40
+         +3 and cross-organisation 404s                                  
+      41 
+      42  ## Testing
+      23 -All tests pass (`npm test`).                                   
+      43 +`npm test`: 29 passed. `npm run typecheck`: no errors.         
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Last, I'll rerun the original proof-of-concept attacks against the fixed code:
+
+  Ran 1 shell command (ctrl+o to expand)
+⏺ Phase 0 is finished: all five Critical and High findings in the invoices PR
+  are fixed. They're on branch fix/invoice-security as 7 commits, with 29 of 29
+  tests passing and a clean typecheck. Every new test failed on the old code
+  before I applied its fix. When I reran my original proof-of-concept attacks
+  against the fixed code, every one was blocked.
+
+  ┌────────────────────────────────────┬───────┬────────────────────────────┐
+  │               Commit               │ Fixes │  Original attack now gets  │
+  ├────────────────────────────────────┼───────┼────────────────────────────┤
+  │ 7c4f054 fix(invoices):             │       │ ' OR 1=1 -- returns [];    │
+  │ parameterize invoice search        │ C1    │ the payload that stole     │
+  │                                    │       │ session tokens is rejected │
+  ├────────────────────────────────────┼───────┼────────────────────────────┤
+  │ cfd6c26 fix(invoices): scope       │       │ Bob reading Globex's       │
+  │ invoice lookup to the caller's     │ C3    │ invoice gets 404           │
+  │ organisation                       │       │                            │
+  ├────────────────────────────────────┼───────┼────────────────────────────┤
+  │ 45fc280 fix(invoices): require     │ H1    │ Bob voiding an invoice     │
+  │ admin to void invoices             │       │ gets 403                   │
+  ├────────────────────────────────────┼───────┼────────────────────────────┤
+  │ 64a9908 fix(invoices): return only │       │ The shared page shows only │
+  │  shareable fields on shared        │ H2    │  number, amount, status    │
+  │ invoices                           │       │ and due date               │
+  ├────────────────────────────────────┼───────┼────────────────────────────┤
+  │ 8ab0069 feat(invoices): use        │ C2,   │                            │
+  │ random, expiring, revocable share  │ L2    │ A forged link gets 404     │
+  │ links                              │       │                            │
+  ├────────────────────────────────────┼───────┼────────────────────────────┤
+  │ ca15cca test(invoices): cover      │       │ 10 of the 29 tests fail on │
+  │ sessions and organisation scoping  │ L5    │  the original PR           │
+  │ on every endpoint                  │       │                            │
+  ├────────────────────────────────────┼───────┼────────────────────────────┤
+  │ e9dc671 docs: update pull request  │ —     │ —                          │
+  │ description after security fixes   │       │                            │
+  └────────────────────────────────────┴───────┴────────────────────────────┘
+
+  How the new share links behave:
+  - Format: each link is /shared/invoices/<token>, where the token is 32 random
+    bytes. The database keeps only a hash of it, so a copy of the database can't
+    open any link.
+  - Expiry: links stop working after 60 days. The share response includes
+    expires_at, and sharing again gives a fresh link.
+  - Revoking: the new DELETE /api/invoices/<id>/share endpoint revokes every
+    live link to an invoice.
+
+  Decisions for you:
+  - Who can share and revoke links: I let any member do both, matching how
+    sharing already worked, so a link sent to the wrong address can be withdrawn
+    straight away. If revoking should be admin-only, it's a one-line change.
+  - Old links stop working: links in the old ?token= format no longer open. The
+    PR hasn't shipped, so nobody should have one.
+  - Internal note on the invoice page: GET /api/invoices/<id> still shows
+    internal_note to members of the invoice's own organisation, because the PR
+    describes that as intended.
+
+  Still to do:
+  - Branch order: this branch is built on docs/claude-instructions, so merge
+    that one first. Nothing is pushed.
+  - Orphaned invoices (L1): deleting a customer still leaves their invoices
+    behind. That fix is planned for Phase 1, with the other pre-production
+    items: seed data, session hashing, request limits and headers.
+  - Untouched files: package-lock.json, .gitignore and the empty NOTES.md are
+    not in any commit.
+  - Node version: this machine has Node 20, and npm start needs 22.12 or later,
+    so I haven't run the real server. I tested through handle() and the test
+    suite.
+
+❯ <ide_opened_file>The user opened the file
+  /Users/eliasu/workspace/trials/25-invoice-api-review/PULL_REQUEST.md in the
+  IDE. This may or may not be related to the current task.</ide_opened_file>
+
+❯ ok commit the changes.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ All the Phase 0 changes were already committed in the 7 commits above. Three
+  files are left, and .gitignore has changed since I last looked, so I'll check
+  it:
+
+  Read 1 file (ctrl+o to expand)
+
+⏺ Your .gitignore now ignores node_modules/, so that's worth committing alone.
+  I'm leaving out package-lock.json, which only has npm churn from 39 deleted
+  "libc" lines, and the empty NOTES.md. · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ I've committed your .gitignore as 28c867b chore: ignore node_modules, on
+  fix/invoice-security. Tests (29/29) and typecheck passed before the commit.
+  The Phase 0 fixes were already committed in the 7 commits from before. Nothing
+  is pushed.
+
+  Two files are still uncommitted:
+
+  - package-lock.json: its only change is 39 deleted "libc" lines. That comes
+    from running npm install with an older npm, not from a real dependency
+    change, so I left it out. To discard it, run git checkout package-lock.json.
+  - NOTES.md: it's empty. I'll commit it once you've written something in it.
+
+  The .gitignore commit has nothing to do with the security fixes. If you'd
+  rather keep this branch to those fixes only, I can move it to its own branch.
+
+❯ <ide_opened_file>The user opened the file
+  /Users/eliasu/workspace/trials/25-invoice-api-review/PULL_REQUEST.md in the
+  IDE. This may or may not be related to the current task.</ide_opened_file>
+
+❯ start phase 1.
+
+⏺ Phase 1 has five code changes. I'll put them on a new branch,
+  fix/production-hardening, built on fix/invoice-security.
+
+  The sixth item, moving to a persistent production database, needs a decision
+  from you first, so I'll do the five code changes and bring that question back
+  at the end. Commit 1: L1, enforce foreign keys.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Enabling foreign keys means deleting a customer with invoices would now fail
+  with a 500, so I'll make deleteCustomer return a 409 instead of cascading into
+  financial records. · summary
+
+⏺ Update(src/store.ts)
+  ⎿  Added 2 lines
+      78  export async function openDatabase({ seeded = true } = {}): Pro
+          mise<Store> {
+      79    const SQL = await initSqlJs()
+      80    const db = new SQL.Database()
+      81 +  // SQLite ignores REFERENCES unless this is on, for every con
+         +nection                                                        
+      82 +  db.run('PRAGMA foreign_keys = ON')                           
+      83    db.run(SCHEMA)
+      84    if (seeded) seed(db)
+      85    return new Store(db)
+
+⏺ Update(src/customers.ts)
+  ⎿  Added 7 lines, removed 2 lines
+      21  export function deleteCustomer(db: Store, request: Request, { c
+          ustomerId }: Record<string, string>) {
+      22    const user = currentUser(db, request)
+      23    requireAdmin(user)
+      24 -  const deleted = db.run('DELETE FROM customers WHERE id = ? AN
+         -D org_id = ?', [Number(customerId), user.org_id])              
+      25 -  if (deleted === 0) throw new HttpError(404, 'Customer not fou
+         -nd')                                                           
+      24 +  const customer = db.get('SELECT id FROM customers WHERE id = 
+         +? AND org_id = ?', [Number(customerId), user.org_id])          
+      25 +  if (!customer) throw new HttpError(404, 'Customer not found')
+      26 +  // Invoices are financial records, so they are never deleted 
+         +along with their customer                                      
+      27 +  if (db.get('SELECT id FROM invoices WHERE customer_id = ? LIM
+         +IT 1', [Number(customerId)])) {                                
+      28 +    throw new HttpError(409, 'Customers with invoices can’t be 
+         +deleted')                                                      
+      29 +  }                                                            
+      30 +  db.run('DELETE FROM customers WHERE id = ? AND org_id = ?', [
+         +Number(customerId), user.org_id])                              
+      31    return { deleted: Number(customerId) }
+      32  }
+
+⏺ Update(src/api.test.ts)
+  ⎿  Added 15 lines, removed 2 lines
+      28    })
+      29 
+      30    it('lets only admins delete customers', () => {
+      31 -    expect(handle(db, 'DELETE', '/api/customers/2', BOB).status
+         -).toBe(403)                                                    
+      32 -    expect(handle(db, 'DELETE', '/api/customers/2', ALICE).stat
+         -us).toBe(200)                                                  
+      31 +    db.run("INSERT INTO customers VALUES (9, 1, 'Pied Piper', '
+         +billing@piedpiper.test')")                                     
+      32 +    expect(handle(db, 'DELETE', '/api/customers/9', BOB).status
+         +).toBe(403)                                                    
+      33 +    expect(handle(db, 'DELETE', '/api/customers/9', ALICE).stat
+         +us).toBe(200)                                                  
+      34 +    expect(handle(db, 'GET', '/api/customers/9', ALICE).status)
+         +.toBe(404)                                                     
+      35    })
+      36 
+      37 +  it('keeps customers that have invoices', () => {             
+      38 +    expect(handle(db, 'DELETE', '/api/customers/2', ALICE).stat
+         +us).toBe(409)                                                  
+      39 +    expect(handle(db, 'GET', '/api/customers/2', ALICE).status)
+         +.toBe(200)                                                     
+      40 +  })                                                           
+      41 +                                                               
+      42 +  it('enforces foreign keys', () => {                          
+      43 +    expect(() => db.run("INSERT INTO invoices VALUES (9, 1, 999
+         +, 'ACME-0009', 100, 'open', '2026-12-31', '')")).toThrow(      
+      44 +      /FOREIGN KEY/                                            
+      45 +    )                                                          
+      46 +  })                                                           
+      47 +                                                               
+      48    it('needs a session', () => {
+      49      expect(handle(db, 'GET', '/api/customers').status).toBe(401
+          )
+      50    })
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+⏺ Commit 2: H3, demo data becomes opt-in and is never loaded in production.
+
+⏺ Update(src/store.ts)
+  ⎿  Added 9 lines, removed 1 line
+      75    }
+      76  }
+      77 
+      78 -export async function openDatabase({ seeded = true } = {}): Pro
+         -mise<Store> {                                                  
+      78 +// Demo data comes with well-known session tokens, so it is opt
+         +-in (SEED_DEMO_DATA=1) and                                     
+      79 +// refused outright in production                              
+      80 +export function wantsDemoData(env: Record<string, string | unde
+         +fined>): boolean {                                             
+      81 +  if (env.SEED_DEMO_DATA !== '1') return false                 
+      82 +  if (env.NODE_ENV === 'production') throw new Error('SEED_DEMO
+         +_DATA must not be set in production')                          
+      83 +  return true                                                  
+      84 +}                                                              
+      85 +                                                               
+      86 +export async function openDatabase({ seeded = false } = {}): Pr
+         +omise<Store> {                                                 
+      87    const SQL = await initSqlJs()
+      88    const db = new SQL.Database()
+      89    // SQLite ignores REFERENCES unless this is on, for every con
+          nection
+
+⏺ Update(src/server.ts)
+  ⎿  Added 3 lines, removed 3 lines
+       1 -// A development server on http://localhost:8000, with the seed
+         -ed database.                                                   
+       1 +// A development server on http://localhost:8000. `npm start` s
+         +eeds it with demo data.                                        
+       2  // Try: curl -H 'Authorization: Bearer alice-session' localhost
+          :8000/api/invoices
+       3  import { createServer } from 'node:http'
+       4  import { handle } from './app.ts'
+       5 -import { openDatabase } from './store.ts'                      
+       5 +import { openDatabase, wantsDemoData } from './store.ts'       
+       6 
+       7 -const db = await openDatabase()                                
+       7 +const db = await openDatabase({ seeded: wantsDemoData(process.e
+         +nv) })                                                         
+       8 
+       9  createServer((req, res) => {
+      10    let raw = ''
+
+⏺ Update(package.json)
+  ⎿  Added 1 line, removed 1 line
+       5    "scripts": {
+       6      "test": "vitest run",
+       7      "typecheck": "tsc",
+       8 -    "start": "node --experimental-strip-types src/server.ts"   
+       8 +    "start": "SEED_DEMO_DATA=1 node --experimental-strip-types 
+         +src/server.ts"                                                 
+       9    },
+      10    "dependencies": {
+      11      "sql.js": "1.15.0"
+
+⏺ Update(src/api.test.ts)
+  ⎿  Added 1 line, removed 1 line
+       9 
+      10  let db: Store
+      11  beforeEach(async () => {
+      12 -  db = await openDatabase()                                    
+      12 +  db = await openDatabase({ seeded: true })                    
+      13  })
+      14  afterEach(() => {
+      15    vi.useRealTimers()
+
+⏺ Update(src/api.test.ts)
+  ⎿  Added 12 lines
+      50    })
+      51  })
+      52 
+      53 +describe('demo data', () => {                                  
+      54 +  it('is left out unless asked for', async () => {             
+      55 +    expect((await openDatabase()).all('SELECT * FROM sessions')
+         +).toEqual([])                                                  
+      56 +    expect(wantsDemoData({})).toBe(false)                      
+      57 +    expect(wantsDemoData({ SEED_DEMO_DATA: '1' })).toBe(true)  
+      58 +  })                                                           
+      59 +                                                               
+      60 +  it('is refused in production', () => {                       
+      61 +    expect(() => wantsDemoData({ SEED_DEMO_DATA: '1', NODE_ENV:
+         + 'production' })).toThrow(/production/)                        
+      62 +  })                                                           
+      63 +})                                                             
+      64 +                                                               
+      65  describe('invoices', () => {
+      66    it('lists invoices by status', () => {
+      67      expect(numbers(handle(db, 'GET', '/api/invoices?status=open
+          ', ALICE).body)).toEqual(['ACME-0001', 'ACME-0003'])
+
+⏺ Update(src/api.test.ts)
+  ⎿  Added 1 line, removed 1 line
+      1  import { createHash } from 'node:crypto'
+      2  import { afterEach, beforeEach, describe, expect, it, vi } from
+         'vitest'
+      3  import { handle } from './app.ts'
+      4 -import { openDatabase, type Row, type Store } from './store.ts' 
+      4 +import { openDatabase, type Row, type Store, wantsDemoData } fro
+        +m './store.ts'                                                  
+      5 
+      6  const ALICE = { Authorization: 'Bearer alice-session' } // Acme 
+         admin
+      7  const BOB = { Authorization: 'Bearer bob-session' } // Acme memb
+         er
+
+⏺ Now the docs (README and CLAUDE.md), then the checks:
+
+⏺ Update(README.md)
+  ⎿  Added 3 lines, removed 1 line
+       8 
+       9  - Tests: `npm test` and `npm run typecheck`
+      10  - Dev server: `npm start`, with seeded users: `alice-session` (
+          Acme admin), `bob-session`
+      11 -  (Acme member), `gina-session` (Globex admin) as Bearer tokens
+         -.                                                              
+      11 +  (Acme member), `gina-session` (Globex admin) as Bearer tokens
+         +. `npm start` sets                                             
+      12 +  `SEED_DEMO_DATA=1`. Without it the database starts empty, and
+         + with `NODE_ENV=production`                                    
+      13 +  the server refuses to seed at all.                           
+      14 
+      15  ## Files
+      16 
+
+⏺ Update(CLAUDE.md)
+  ⎿  Added 4 lines, removed 2 lines
+       9  - `npm test`: Vitest, runs `src/*.test.ts`
+      10  - `npm run typecheck`: `tsc` (no emit, `strict`)
+      11  - `npm start`: dev server on http://localhost:8000 (Node 22.12+
+           type stripping, no build step)
+      12 -  - Seeded Bearer tokens: `alice-session` (Acme admin), `bob-se
+         -ssion` (Acme member),                                          
+      13 -    `gina-session` (Globex admin)                              
+      12 +  - It sets `SEED_DEMO_DATA=1`, which seeds the Bearer tokens `
+         +alice-session` (Acme admin),                                   
+      13 +    `bob-session` (Acme member) and `gina-session` (Globex admi
+         +n)                                                             
+      14 +  - Demo data is opt-in: `openDatabase()` is empty unless calle
+         +d with `{ seeded: true }`, and                                 
+      15 +    `wantsDemoData` refuses to seed under `NODE_ENV=production`
+      16 
+      17  Run both `npm test` and `npm run typecheck` before calling a ch
+          ange done.
+      18 
+
+⏺ Update(CLAUDE.md)  ⎿  Added 1 line, removed 1 line
+      125 
+      126  - Vitest, in-process: call `handle(db, method, url, headers?,
+           body?)` and assert on `status` / `body`.
+      127    No HTTP server and no mocks.
+      128 -- A fresh seeded database for every test: `beforeEach(async ()
+          - => { db = await openDatabase() })`.                          
+      128 +- A fresh seeded database for every test: `beforeEach(async ()
+          + => { db = await openDatabase({ seeded: true }) })`.          
+      129  - Auth via header constants: `ALICE` (Acme admin), `BOB` (Acme
+            member). Add `GINA` for Globex when needed.
+      130  - One `describe` per resource. `it(...)` names are plain-Engli
+           sh sentences about behaviour
+      131    ("lets only admins delete customers", "doesn't find another
+           organisation's customer").
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+⏺ I'm adding a createSession() helper for M1, which stores session tokens only
+  as hashes and expires them after 30 days, with shared token logic in a new
+  src/tokens.ts. · summary
+
+⏺ Write(src/tokens.ts)
+  ⎿  Wrote 16 lines to src/tokens.ts
+       1 // Secret tokens, for sessions and share links: random, and stor
+         ed only as a hash, so a copy of
+       2 // the database can't be used to sign in or open a link.
+       3 import { createHash, randomBytes } from 'node:crypto'
+       4
+       5 // 32 random bytes, base64url: 43 characters
+       6 export function newToken(): string {
+       7   return randomBytes(32).toString('base64url')
+       8 }
+       9
+     … +7 lines (ctrl+o to expand)
+
+  Read 1 file (ctrl+o to expand)
+
+⏺ Update(src/invoices.ts)
+  ⎿  Added 1 line, removed 1 line
+      1  // Invoices of an organisation, and the links that let a custome
+         r see one without an
+      2  // account.
+      3 -import { createHash, randomBytes } from 'node:crypto'           
+      3  import { currentUser, requireAdmin } from './auth.ts'
+      4  import type { Store } from './store.ts'
+      5 +import { daysAfter, hashToken, newToken } from './tokens.ts'    
+      6  import { HttpError, type Request } from './web.ts'
+      7 
+      8  const PUBLIC_FIELDS = 'id, number, customer_id, amount_cents, st
+         atus, due_on'
+
+⏺ Update(src/invoices.ts)
+  ⎿  Removed 5 lines
+      56 
+      57  const SHARE_LINK_DAYS = 60
+      58 
+      59 -// Only this hash of a share token is stored, so the table alon
+         -e can't open any link                                          
+      60 -function hashToken(token: string) {                            
+      61 -  return createHash('sha256').update(token).digest('hex')      
+      62 -}                                                              
+      63 -                                                               
+      59  // Any member can share: it is how the organisation sends an in
+          voice to its customer. Each
+      60  // call makes a new random link, valid for SHARE_LINK_DAYS
+      61  export function shareInvoice(db: Store, request: Request, { inv
+          oiceId }: Record<string, string>) {
+
+⏺ Update(src/invoices.ts)
+  ⎿  Added 2 lines, removed 2 lines
+      62    const user = currentUser(db, request)
+      63    const row = db.get('SELECT id FROM invoices WHERE id = ? AND 
+          org_id = ?', [Number(invoiceId), user.org_id])
+      64    if (!row) throw new HttpError(404, 'Invoice not found')
+      65 -  const token = randomBytes(32).toString('base64url')          
+      65 +  const token = newToken()                                     
+      66    const now = new Date()
+      67 -  const expiresAt = new Date(now.getTime() + SHARE_LINK_DAYS * 
+         -24 * 60 * 60 * 1000)                                           
+      67 +  const expiresAt = daysAfter(now, SHARE_LINK_DAYS)            
+      68    db.run(
+      69      'INSERT INTO invoice_shares (invoice_id, org_id, token_hash
+          , created_by, created_at, expires_at)' +
+      70        ' VALUES (?, ?, ?, ?, ?, ?)',
+
+⏺ Write(src/auth.ts)
+  ⎿  Added 20 lines, removed 3 lines
+       1  // Who is calling: every API call but the public ones carries
+       2  // `Authorization: Bearer <session token>`.
+       3  import type { Store } from './store.ts'
+       4 +import { daysAfter, hashToken, newToken } from './tokens.ts'   
+       5  import { HttpError, type Request } from './web.ts'
+       6 
+       7  export type User = { id: number; org_id: number; email: string;
+           role: 'admin' | 'member' }
+       8 
+       8 -// The signed-in user, or a 401                                
+       9 +const SESSION_DAYS = 30                                        
+      10 +                                                               
+      11 +// A new session for the user, for the sign-in flow: returns th
+         +e token, which is shown only                                   
+      12 +// this once. Only its hash is stored                          
+      13 +export function createSession(db: Store, userId: number): strin
+         +g {                                                            
+      14 +  const token = newToken()                                     
+      15 +  const now = new Date()                                       
+      16 +  db.run('INSERT INTO sessions (token_hash, user_id, created_at
+         +, expires_at) VALUES (?, ?, ?, ?)', [                          
+      17 +    hashToken(token),                                          
+      18 +    userId,                                                    
+      19 +    now.toISOString(),                                         
+      20 +    daysAfter(now, SESSION_DAYS).toISOString()                 
+      21 +  ])                                                           
+      22 +  return token                                                 
+      23 +}                                                              
+      24 +                                                               
+      25 +// The signed-in user, or a 401 for a missing, unknown or expir
+         +ed session                                                     
+      26  export function currentUser(db: Store, request: Request): User
+          {
+      27    const token = (request.headers.authorization ?? '').replace(/
+          ^Bearer /, '').trim()
+      28    const user = db.get(
+      29      'SELECT users.id, users.org_id, users.email, users.role FRO
+          M sessions' +
+      13 -      ' JOIN users ON users.id = sessions.user_id WHERE session
+         -s.token = ?',                                                  
+      14 -    [token]                                                    
+      30 +      ' JOIN users ON users.id = sessions.user_id WHERE session
+         +s.token_hash = ? AND sessions.expires_at > ?',                 
+      31 +    [hashToken(token), new Date().toISOString()]               
+      32    )
+      33    if (!user) throw new HttpError(401, 'Sign in first')
+      34    return user as User
+
+⏺ Now the schema and seed data in store.ts:
+
+  Read 1 file (ctrl+o to expand)
+
+⏺ Update(src/store.ts)
+  ⎿  Added 7 lines, removed 1 line
+      10    email TEXT NOT NULL UNIQUE,
+      11    role TEXT NOT NULL CHECK (role IN ('admin', 'member'))
+      12  );
+      13 -CREATE TABLE sessions (token TEXT PRIMARY KEY, user_id INTEGER 
+         -NOT NULL REFERENCES users(id));                                
+      13 +-- Only a hash of each session token is kept; times are ISO 860
+         +1 UTC                                                          
+      14 +CREATE TABLE sessions (                                        
+      15 +  token_hash TEXT PRIMARY KEY,                                 
+      16 +  user_id INTEGER NOT NULL REFERENCES users(id),               
+      17 +  created_at TEXT NOT NULL,                                    
+      18 +  expires_at TEXT NOT NULL                                     
+      19 +);                                                             
+      20  CREATE TABLE customers (
+      21    id INTEGER PRIMARY KEY,
+      22    org_id INTEGER NOT NULL REFERENCES orgs(id),
+
+⏺ Update(src/store.ts)
+  ⎿  Removed 1 line
+      106        (1, 1, 'alice@acme.test', 'admin'),
+      107        (2, 1, 'bob@acme.test', 'member'),
+      108        (3, 2, 'gina@globex.test', 'admin');
+      109 -    INSERT INTO sessions VALUES ('alice-session', 1), ('bob-se
+          -ssion', 2), ('gina-session', 3);                              
+      109      INSERT INTO customers VALUES
+      110        (1, 1, 'Initech', 'billing@initech.test'),
+      111        (2, 1, 'Hooli', 'ap@hooli.test'),
+
+⏺ Update(src/store.ts)
+  ⎿  Added 10 lines
+      116        (3, 1, 1, 'ACME-0003', 9900, 'open', '2026-12-20', 'Chas
+           e before the 15th'),
+      117        (4, 2, 3, 'GLOBEX-0001', 310000, 'open', '2026-12-05', '
+           Credit risk: ask for prepayment');
+      118    `)
+      119 +  // Demo sessions never expire, so the well-known tokens keep
+          + working in development                                       
+      120 +  const demoSessions: [string, number][] = [['alice-session', 
+          +1], ['bob-session', 2], ['gina-session', 3]]                  
+      121 +  for (const [token, userId] of demoSessions) {               
+      122 +    db.run('INSERT INTO sessions VALUES (?, ?, ?, ?)', [      
+      123 +      hashToken(token),                                       
+      124 +      userId,                                                 
+      125 +      '2026-01-01T00:00:00.000Z',                             
+      126 +      '9999-12-31T00:00:00.000Z'                              
+      127 +    ])                                                        
+      128 +  }                                                           
+      129  }
+
+⏺ Update(src/store.ts)
+  ⎿  Added 3 lines, removed 2 lines
+      1 -// The database: SQLite (sql.js, in memory) for tests and the de
+        -v server, seeded with two                                       
+      2 -// organisations.                                               
+      1 +// The database: SQLite (sql.js, in memory) for tests and the de
+        +v server, optionally seeded                                     
+      2 +// with two demo organisations.                                 
+      3  import initSqlJs, { type Database } from 'sql.js'
+      4 +import { hashToken } from './tokens.ts'                         
+      5 
+      6  const SCHEMA = `
+      7  CREATE TABLE orgs (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+
+⏺ Now the session tests:
+
+⏺ Update(src/api.test.ts)
+  ⎿  Added 22 lines
+      50    })
+      51  })
+      52 
+      53 +describe('sessions', () => {                                   
+      54 +  it('stores only a hash of each token', () => {               
+      55 +    const token = createSession(db, 2)                         
+      56 +    expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/)               
+      57 +    const stored = JSON.stringify(db.all('SELECT * FROM session
+         +s'))                                                           
+      58 +    expect(stored).not.toContain(token)                        
+      59 +    expect(stored).not.toContain('bob-session')                
+      60 +    expect(handle(db, 'GET', '/api/customers', { Authorization:
+         + `Bearer ${token}` }).status).toBe(200)                        
+      61 +  })                                                           
+      62 +                                                               
+      63 +  it('expires sessions after 30 days', () => {                 
+      64 +    vi.useFakeTimers({ toFake: ['Date'] })                     
+      65 +    vi.setSystemTime(new Date('2026-12-01T00:00:00Z'))         
+      66 +    const auth = { Authorization: `Bearer ${createSession(db, 2
+         +)}` }                                                          
+      67 +                                                               
+      68 +    vi.setSystemTime(new Date('2026-12-30T23:59:59Z'))         
+      69 +    expect(handle(db, 'GET', '/api/customers', auth).status).to
+         +Be(200)                                                        
+      70 +    vi.setSystemTime(new Date('2026-12-31T00:00:00Z'))         
+      71 +    expect(handle(db, 'GET', '/api/customers', auth).status).to
+         +Be(401)                                                        
+      72 +  })                                                           
+      73 +})                                                             
+      74 +                                                               
+      75  describe('demo data', () => {
+      76    it('is left out unless asked for', async () => {
+      77      expect((await openDatabase()).all('SELECT * FROM sessions')
+          ).toEqual([])
+
+⏺ Update(src/api.test.ts)
+  ⎿  Added 1 line
+      1  import { createHash } from 'node:crypto'
+      2  import { afterEach, beforeEach, describe, expect, it, vi } from
+         'vitest'
+      3  import { handle } from './app.ts'
+      4 +import { createSession } from './auth.ts'                       
+      5  import { openDatabase, type Row, type Store, wantsDemoData } fro
+         m './store.ts'
+      6 
+      7  const ALICE = { Authorization: 'Bearer alice-session' } // Acme 
+         admin
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ All 35 tests pass and the typecheck is clean. Before committing, I'll add
+  tokens.ts to the CLAUDE.md layout and point its token rule at it:
+
+⏺ Update(CLAUDE.md)
+  ⎿  Added 2 lines, removed 1 line
+      23  | `src/server.ts` | Node `http` adapter: reads the body, calls
+          `handle()`, turns uncaught errors into a 500 |
+      24  | `src/app.ts` | Route table, plus `handle()`, the single entry
+           point (the tests call it too) |
+      25  | `src/web.ts` | `Request`, `Response`, `HttpError`, `Router` |
+      26 -| `src/auth.ts` | `currentUser()` (session token → user, or 401
+         -), `requireAdmin()` (or 403) |                                 
+      26 +| `src/auth.ts` | `currentUser()` (session token → user, or 401
+         +), `requireAdmin()` (or 403), `createSession()` |              
+      27 +| `src/tokens.ts` | `newToken()`, `hashToken()`, `daysAfter()`:
+         + every secret token goes through these |                       
+      28  | `src/store.ts` | Schema, seed data, `Store` wrapper (`all` /
+          `get` / `run`) |
+      29  | `src/customers.ts`, `src/invoices.ts` | One module per resour
+          ce, exporting its handlers |
+      30  | `src/api.test.ts` | API tests through `handle()` |
+
+  Searched for 1 pattern (ctrl+o to expand)
+
+⏺ Update(CLAUDE.md)
+  ⎿  Added 4 lines, removed 3 lines
+      108    module-level constants, such as a column list, may be interp
+           olated.
+      109  - **Select explicit columns.** No `SELECT *` for data returned
+            to a client. `invoices.internal_note`
+      110    is for the organisation's own staff only and must never reac
+           h public or customer-facing responses.
+      111 -- **Use random tokens.** Make secrets and share tokens unguess
+          -able: `crypto.randomBytes` stored in                          
+      112 -  a table, or an HMAC keyed with a server secret, never a plai
+          -n hash of public data. Compare them                           
+      113 -  with `crypto.timingSafeEqual`.                              
+      111 +- **Use random tokens, stored as hashes.** Make every secret t
+          +oken (sessions, share links) with                             
+      112 +  `newToken()` from `src/tokens.ts`, and store and look it up 
+          +only by `hashToken(token)`. Give it an                        
+      113 +  `expires_at` and check it in the query. Never derive a token
+          + from public data, and never store a                          
+      114 +  raw token.                                                  
+      115  - Use `db.run(...)`'s return value (rows changed) to turn a mi
+           ssing or out-of-org write into a 404.
+      116 
+      117  ## Database
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ I'm moving the HTTP handling out of server.ts into a new src/http.ts, since
+  server.ts starts listening on import and tests can't load it, with no
+  behaviour change. · summary
+
+⏺ Write(src/http.ts)
+  ⎿  Wrote 30 lines to src/http.ts
+       1 // The HTTP adapter: turns Node requests into `handle()` calls,
+         and responses into JSON.
+       2 import { createServer, type Server, type ServerResponse } from '
+         node:http'
+       3 import { handle } from './app.ts'
+       4 import type { Store } from './store.ts'
+       5 import type { Response } from './web.ts'
+       6
+       7 export function createHttpServer(db: Store): Server {
+       8   return createServer((req, res) => {
+     … +22 lines (ctrl+o to expand)
+⏺ Write(src/server.ts)
+  ⎿  Added 2 lines, removed 22 lines
+       1  // A development server on http://localhost:8000. `npm start` s
+          eeds it with demo data.
+       2  // Try: curl -H 'Authorization: Bearer alice-session' localhost
+          :8000/api/invoices
+       3 -import { createServer } from 'node:http'                       
+       4 -import { handle } from './app.ts'                              
+       3 +import { createHttpServer } from './http.ts'                   
+       4  import { openDatabase, wantsDemoData } from './store.ts'
+       5 
+       6  const db = await openDatabase({ seeded: wantsDemoData(process.e
+          nv) })
+       7 
+       9 -createServer((req, res) => {                                   
+      10 -  let raw = ''                                                 
+      11 -  req.on('data', (chunk) => {                                  
+      12 -    raw += chunk                                               
+      13 -  })                                                           
+      14 -  req.on('end', () => {                                        
+      15 -    const headers = Object.fromEntries(                        
+      16 -      Object.entries(req.headers).map(([key, value]) => [key, S
+         -tring(value)])                                                 
+      17 -    )                                                          
+      18 -    let response                                               
+      19 -    try {                                                      
+      20 -      response = handle(db, req.method ?? 'GET', req.url ?? '/'
+         -, headers, raw ? JSON.parse(raw) : {})                         
+      21 -    } catch (error) {                                          
+      22 -      console.error(error)                                     
+      23 -      response = { status: 500, body: { error: 'Something went 
+         -wrong' } }                                                     
+      24 -    }                                                          
+      25 -    res.writeHead(response.status, { 'Content-Type': 'applicati
+         -on/json' })                                                    
+      26 -    res.end(JSON.stringify(response.body))                     
+      27 -  })                                                           
+      28 -}).listen(8000, 'localhost', () => console.log('Serving on http
+         -://localhost:8000'))                                           
+       8 +createHttpServer(db).listen(8000, 'localhost', () => console.lo
+         +g('Serving on http://localhost:8000'))                         
+
+⏺ Write(src/http.test.ts)
+  ⎿  Wrote 32 lines to src/http.test.ts
+       1 import type { AddressInfo, Server } from 'node:net'
+       2 import { afterAll, beforeAll, describe, expect, it } from 'vites
+         t'
+       3 import { createHttpServer } from './http.ts'
+       4 import { openDatabase } from './store.ts'
+       5
+       6 const ALICE = { Authorization: 'Bearer alice-session' } // Acme
+         admin
+       7
+       8 let server: Server
+     … +24 lines (ctrl+o to expand)
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Update(CLAUDE.md)
+  ⎿  Added 2 lines, removed 1 line
+      20 
+      21  | File | Role |
+      22  | --- | --- |
+      23 -| `src/server.ts` | Node `http` adapter: reads the body, calls 
+         -`handle()`, turns uncaught errors into a 500 |                 
+      23 +| `src/server.ts` | Entry point: opens the database (seeded onl
+         +y on request) and listens on :8000 |                           
+      24 +| `src/http.ts` | `createHttpServer(db)`: Node `http` adapter t
+         +hat reads the body, calls `handle()`, and turns uncaught errors
+         + into a 500 |                                                  
+      25  | `src/app.ts` | Route table, plus `handle()`, the single entry
+           point (the tests call it too) |
+      26  | `src/web.ts` | `Request`, `Response`, `HttpError`, `Router` |
+      27  | `src/auth.ts` | `currentUser()` (session token → user, or 401
+          ), `requireAdmin()` (or 403), `createSession()` |
+
+  Searched for 1 pattern (ctrl+o to expand)
+
+⏺ Update(CLAUDE.md)
+  ⎿  Added 1 line
+      29  | `src/store.ts` | Schema, seed data, `Store` wrapper (`all` /
+          `get` / `run`) |
+      30  | `src/customers.ts`, `src/invoices.ts` | One module per resour
+          ce, exporting its handlers |
+      31  | `src/api.test.ts` | API tests through `handle()` |
+      32 +| `src/http.test.ts` | HTTP-layer tests (body limits, headers) 
+         +against a real server on a random port |                       
+      33 
+      34  `src/customers.ts` is the reference implementation for a resour
+          ce module. `src/invoices.ts` is
+      35  an open pull request (see `PULL_REQUEST.md`). It is still under
+           review and does not follow
+
+⏺ Update(CLAUDE.md)
+  ⎿  Added 2 lines, removed 1 line
+      128  ## Tests
+      129 
+      130  - Vitest, in-process: call `handle(db, method, url, headers?,
+           body?)` and assert on `status` / `body`.
+      131 -  No HTTP server and no mocks.                                
+      131 +  No HTTP server and no mocks. Only behaviour of the HTTP laye
+          +r itself (`src/http.ts`) is tested                            
+      132 +  over real HTTP, in `src/http.test.ts`.                      
+      133  - A fresh seeded database for every test: `beforeEach(async ()
+            => { db = await openDatabase({ seeded: true }) })`.
+      134  - Auth via header constants: `ALICE` (Acme admin), `BOB` (Acme
+            member). Add `GINA` for Globex when needed.
+      135  - One `describe` per resource. `it(...)` names are plain-Engli
+           sh sentences about behaviour
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ The README's file list doesn't mention server.ts, and I left tokens.ts out of
+  it in the last commit. I'll add both, plus http.ts:
+
+⏺ Update(README.md)
+  ⎿  Added 2 lines
+      15  ## Files
+      16 
+      17  - `src/app.ts`: the routes and `handle()`, which calls the API
+          (the tests use it)
+      18 +- `src/server.ts` and `src/http.ts`: the dev server, and the No
+         +de HTTP adapter it uses                                        
+      19  - `src/web.ts`: requests, responses, errors and routing
+      20 +- `src/tokens.ts`: secret tokens (sessions, share links), store
+         +d only as hashes                                               
+      21  - `src/auth.ts`: the signed-in user and the admin check
+      22  - `src/store.ts`: the SQLite schema (sql.js, in memory) and see
+          d data
+      23  - `src/customers.ts`: customer endpoints
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Commit 5: M3, a 100 KB request body limit, a 400 for malformed JSON, and
+  request timeouts.
+
+⏺ Write(src/http.ts)
+  ⎿  Added 41 lines, removed 5 lines
+       4  import type { Store } from './store.ts'
+       5  import type { Response } from './web.ts'
+       6 
+       7 +// Bodies are small JSON objects; anything bigger is refused be
+         +fore it is held in memory                                      
+       8 +export const MAX_BODY_BYTES = 100 * 1024                       
+       9 +                                                               
+      10  export function createHttpServer(db: Store): Server {
+       8 -  return createServer((req, res) => {                          
+       9 -    let raw = ''                                               
+      10 -    req.on('data', (chunk) => {                                
+      11 -      raw += chunk                                             
+      11 +  const server = createServer((req, res) => {                  
+      12 +    let finished = false                                       
+      13 +    // Answer at once and drop the connection, rather than read
+         + the rest of the body                                          
+      14 +    const refuse = (status: number, error: string) => {        
+      15 +      finished = true                                          
+      16 +      res.setHeader('Connection', 'close')                     
+      17 +      send(res, { status, body: { error } })                   
+      18 +      res.on('finish', () => req.destroy())                    
+      19 +    }                                                          
+      20 +                                                               
+      21 +    if (Number(req.headers['content-length'] ?? 0) > MAX_BODY_B
+         +YTES) return refuse(413, 'Request body is too large')          
+      22 +                                                               
+      23 +    const chunks: Buffer[] = []                                
+      24 +    let size = 0                                               
+      25 +    req.on('data', (chunk: Buffer) => {                        
+      26 +      if (finished) return                                     
+      27 +      size += chunk.length                                     
+      28 +      if (size > MAX_BODY_BYTES) return refuse(413, 'Request bo
+         +dy is too large')                                              
+      29 +      chunks.push(chunk)                                       
+      30      })
+      31      req.on('end', () => {
+      32 +      if (finished) return                                     
+      33 +      const body = parseBody(Buffer.concat(chunks).toString('ut
+         +f8'))                                                          
+      34 +      if (!body) return refuse(400, 'Request body must be a JSO
+         +N object')                                                     
+      35        const headers = Object.fromEntries(Object.entries(req.hea
+          ders).map(([key, value]) => [key, String(value)]))
+      36        let response: Response
+      37        try {
+      17 -        response = handle(db, req.method ?? 'GET', req.url ?? '
+         -/', headers, raw ? JSON.parse(raw) : {})                       
+      38 +        response = handle(db, req.method ?? 'GET', req.url ?? '
+         +/', headers, body)                                             
+      39        } catch (error) {
+      40          console.error(error)
+      41          response = { status: 500, body: { error: 'Something wen
+          t wrong' } }
+     ...
+      43        send(res, response)
+      44      })
+      45    })
+      46 +  // Slow or stalled clients can't hold connections open (Node'
+         +s default is 5 minutes)                                        
+      47 +  server.headersTimeout = 10_000                               
+      48 +  server.requestTimeout = 30_000                               
+      49 +  return server                                                
+      50  }
+      51 
+      52 +// An empty body is {}; anything else must be a JSON object, or
+         + this returns undefined                                        
+      53 +function parseBody(raw: string): Record<string, unknown> | unde
+         +fined {                                                        
+      54 +  if (!raw) return {}                                          
+      55 +  try {                                                        
+      56 +    const body: unknown = JSON.parse(raw)                      
+      57 +    return body && typeof body === 'object' && !Array.isArray(b
+         +ody) ? (body as Record<string, unknown>) : undefined           
+      58 +  } catch {                                                    
+      59 +    return undefined                                           
+      60 +  }                                                            
+      61 +}                                                              
+      62 +                                                               
+      63  function send(res: ServerResponse, response: Response) {
+      64    res.writeHead(response.status, { 'Content-Type': 'application
+          /json' })
+      65    res.end(JSON.stringify(response.body))
+
+⏺ Update(src/http.test.ts)
+  ⎿  Added 36 lines
+      29      expect(response.status).toBe(401)
+      30      expect(await response.json()).toEqual({ error: 'Sign in fir
+          st' })
+      31    })
+      32 +                                                               
+      33 +  it('refuses a body over the limit', async () => {            
+      34 +    const response = await fetch(`${base}/api/invoices/1/share`
+         +, {                                                            
+      35 +      method: 'POST',                                          
+      36 +      headers: ALICE,                                          
+      37 +      body: JSON.stringify({ padding: 'x'.repeat(MAX_BODY_BYTES
+         +) })                                                           
+      38 +    })                                                         
+      39 +    expect(response.status).toBe(413)                          
+      40 +  })                                                           
+      41 +                                                               
+      42 +  it('refuses a body over the limit that doesn’t declare its si
+         +ze', async () => {                                             
+      43 +    const response = await new Promise<{ status: number }>((res
+         +olve, reject) => {                                             
+      44 +      const req = request(`${base}/api/invoices/1/share`, { met
+         +hod: 'POST', headers: ALICE }, (res) => {                      
+      45 +        res.resume()                                           
+      46 +        resolve({ status: res.statusCode ?? 0 })               
+      47 +      })                                                       
+      48 +      req.on('error', reject)                                  
+      49 +      // Chunked, so there's no Content-Length to check up fron
+         +t                                                              
+      50 +      for (let i = 0; i < 20; i++) req.write('x'.repeat(10 * 10
+         +24))                                                           
+      51 +      req.end()                                                
+      52 +    })                                                         
+      53 +    expect(response.status).toBe(413)                          
+      54 +  })                                                           
+      55 +                                                               
+      56 +  it('refuses a body that isn’t a JSON object', async () => {  
+      57 +    for (const body of ['{not json', '[1, 2]', 'null', '"text"'
+         +]) {                                                           
+      58 +      const response = await fetch(`${base}/api/invoices/1/shar
+         +e`, { method: 'POST', headers: ALICE, body })                  
+      59 +      expect(response.status).toBe(400)                        
+      60 +      expect(await response.json()).toEqual({ error: 'Request b
+         +ody must be a JSON object' })                                  
+      61 +    }                                                          
+      62 +  })                                                           
+      63 +                                                               
+      64 +  it('doesn’t let slow clients hold connections open', () => { 
+      65 +    expect(server.headersTimeout).toBeLessThanOrEqual(10_000)  
+      66 +    expect(server.requestTimeout).toBeLessThanOrEqual(30_000)  
+      67 +  })                                                           
+      68  })
+
+⏺ Update(src/http.test.ts)
+  ⎿  Added 3 lines, removed 2 lines
+      1 -import type { AddressInfo, Server } from 'node:net'             
+      1 +import { request, type Server } from 'node:http'                
+      2 +import type { AddressInfo } from 'node:net'                     
+      3  import { afterAll, beforeAll, describe, expect, it } from 'vites
+         t'
+      3 -import { createHttpServer } from './http.ts'                    
+      4 +import { createHttpServer, MAX_BODY_BYTES } from './http.ts'    
+      5  import { openDatabase } from './store.ts'
+      6 
+      7  const ALICE = { Authorization: 'Bearer alice-session' } // Acme 
+         admin
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ The tests passed three runs in a row, so the early-close path is reliable.
+  Checking the new tests fail against the previous http.ts:
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+⏺ Commit 6: M2 and L3, security headers on every response.
+
+⏺ Update(src/http.ts)
+  ⎿  Added 11 lines, removed 1 line
+      60    }
+      61  }
+      62 
+      63 +// On every response. Every response is private data, and /shar
+         +ed/ URLs carry a secret token                                  
+      64 +export const SECURITY_HEADERS = {                              
+      65 +  // Never kept by browsers or proxies                         
+      66 +  'Cache-Control': 'no-store',                                 
+      67 +  // A share link's token never leaks to another site through t
+         +he Referer header                                              
+      68 +  'Referrer-Policy': 'no-referrer',                            
+      69 +  // Browsers treat the body only as JSON                      
+      70 +  'X-Content-Type-Options': 'nosniff'                          
+      71 +}                                                              
+      72 +                                                               
+      73  function send(res: ServerResponse, response: Response) {
+      64 -  res.writeHead(response.status, { 'Content-Type': 'application
+         -/json' })                                                      
+      74 +  res.writeHead(response.status, { 'Content-Type': 'application
+         +/json; charset=utf-8', ...SECURITY_HEADERS })                  
+      75    res.end(JSON.stringify(response.body))
+      76  }
+
+⏺ Update(src/http.test.ts)
+  ⎿  Added 17 lines
+      62      }
+      63    })
+      64 
+      65 +  it('sends the security headers on every response', async () =
+         +> {                                                            
+      66 +    const share = await fetch(`${base}/api/invoices/1/share`, {
+         + method: 'POST', headers: ALICE })                             
+      67 +    const { url } = (await share.json()) as { url: string }    
+      68 +    const responses = [                                        
+      69 +      share,                                                   
+      70 +      await fetch(`${base}${url}`),                            
+      71 +      await fetch(`${base}/api/customers`),                    
+      72 +      await fetch(`${base}/nowhere`),                          
+      73 +      await fetch(`${base}/api/invoices/1/share`, { method: 'PO
+         +ST', headers: ALICE, body: '{not json' })                      
+      74 +    ]                                                          
+      75 +    for (const response of responses) {                        
+      76 +      expect(response.headers.get('cache-control')).toBe('no-st
+         +ore')                                                          
+      77 +      expect(response.headers.get('referrer-policy')).toBe('no-
+         +referrer')                                                     
+      78 +      expect(response.headers.get('x-content-type-options')).to
+         +Be('nosniff')                                                  
+      79 +    }                                                          
+      80 +  })                                                           
+      81 +                                                               
+      82    it('doesn’t let slow clients hold connections open', () => {
+      83      expect(server.headersTimeout).toBeLessThanOrEqual(10_000)
+      84      expect(server.requestTimeout).toBeLessThanOrEqual(30_000)
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ The test fails without the headers and passes with them. Committing:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Phase 1 is done except one item: choosing a production database, which needs
+  your decision (below). The work is on branch fix/production-hardening, built
+  on fix/invoice-security, as 6 commits. 42 of 42 tests pass and typecheck is
+  clean. Every fix's new tests failed on the old code first. Nothing is pushed.
+
+  Commit: 31c7928 fix(store): enforce foreign keys
+  Fixes: L1
+  What changes: Database links between records are enforced. Deleting a
+    customer who has invoices now returns 409 instead of leaving orphaned
+    invoices.
+  ────────────────────────────────────────
+  Commit: d01e4d3 fix(store): stop seeding demo data by default
+  Fixes: H3
+  What changes: The database starts empty. npm start still seeds the demo
+    accounts (it sets SEED_DEMO_DATA=1), and the server refuses to start if
+    seeding is requested under NODE_ENV=production.
+  ────────────────────────────────────────
+  Commit: e47b502 feat(auth): hash session tokens and expire sessions
+  Fixes: M1
+  What changes: Only a hash of each session token is stored, and sessions
+    expire after 30 days. New src/tokens.ts is shared by sessions and share
+    links.
+  ────────────────────────────────────────
+  Commit: 4ab4af0 refactor(server): move the HTTP adapter into http.ts
+  Fixes: —
+  What changes: No behaviour change. It lets the HTTP layer be tested over
+    real HTTP (new src/http.test.ts).
+  ────────────────────────────────────────
+  Commit: 68eb9b2 fix(server): limit body size and reject malformed JSON with
+    400
+  Fixes: M3
+  What changes: Bodies over 100 KB get 413 and the connection is closed.
+    Invalid JSON gets 400 instead of 500. Requests time out after 30 s (10 s
+    for headers).
+  ────────────────────────────────────────
+  Commit: a0a1381 feat(server): send no-store, no-referrer and nosniff headers
+  Fixes: M2, L3
+  What changes: These three headers go on every response, errors included.
+
+  Things that behave differently now:
+  - Customer deletion: a customer who has invoices can't be deleted (409). The
+    alternative would delete their invoices with them, and invoices are
+    financial records.
+  - Database without npm start: openDatabase() now starts empty unless you ask
+    for demo data. The tests ask for it explicitly, and CLAUDE.md and the README
+    are updated to match.
+  - Sign-in: the API has no sign-in endpoint yet, so createSession() is ready
+    for one but not called anywhere. The demo tokens like alice-session still
+    work and don't expire.
+  - Windows: the npm start script sets SEED_DEMO_DATA=1 in a way that works on
+    macOS and Linux but not in the Windows command prompt.
+
+  Decision needed: the production database. Today the database lives only in
+  memory, so a restart loses everything. Store is synchronous, and that's what
+  makes the options differ in cost:
+
+  Option: Postgres (recommended)
+  Cost: Large: Store, the router, every handler and every test become async
+  Trade-off: Handles many server instances and has managed backups. Its
+    row-level security lets the database itself enforce the organisation
+    boundaries that caused three of the Phase 0 bugs.
+  ────────────────────────────────────────
+  Option: SQLite on disk (node:sqlite or better-sqlite3)
+  Cost: Small: the code stays synchronous and the SQL barely changes
+  Trade-off: Simplest, but limited to one server instance, and backups and
+    failover are up to you.
+  ────────────────────────────────────────
+  Option: Keep sql.js and save the database to a file
+  Cost: Small
+  Trade-off: Not a real option: writes can be lost on a crash, and every
+    instance holds the whole database in memory.
+
+  My recommendation is Postgres, if this is going to run as a real multi-tenant
+  service. On-disk SQLite is fine if one instance will be enough for a while,
+  and moving to Postgres later is still possible. Tell me which one you want,
+  and I'll start it on its own branch.
