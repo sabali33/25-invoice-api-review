@@ -28,8 +28,21 @@ describe('customers', () => {
   })
 
   it('lets only admins delete customers', () => {
-    expect(handle(db, 'DELETE', '/api/customers/2', BOB).status).toBe(403)
-    expect(handle(db, 'DELETE', '/api/customers/2', ALICE).status).toBe(200)
+    db.run("INSERT INTO customers VALUES (9, 1, 'Pied Piper', 'billing@piedpiper.test')")
+    expect(handle(db, 'DELETE', '/api/customers/9', BOB).status).toBe(403)
+    expect(handle(db, 'DELETE', '/api/customers/9', ALICE).status).toBe(200)
+    expect(handle(db, 'GET', '/api/customers/9', ALICE).status).toBe(404)
+  })
+
+  it('keeps customers that have invoices', () => {
+    expect(handle(db, 'DELETE', '/api/customers/2', ALICE).status).toBe(409)
+    expect(handle(db, 'GET', '/api/customers/2', ALICE).status).toBe(200)
+  })
+
+  it('enforces foreign keys', () => {
+    expect(() => db.run("INSERT INTO invoices VALUES (9, 1, 999, 'ACME-0009', 100, 'open', '2026-12-31', '')")).toThrow(
+      /FOREIGN KEY/
+    )
   })
 
   it('needs a session', () => {

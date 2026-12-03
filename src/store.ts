@@ -78,6 +78,8 @@ export class Store {
 export async function openDatabase({ seeded = true } = {}): Promise<Store> {
   const SQL = await initSqlJs()
   const db = new SQL.Database()
+  // SQLite ignores REFERENCES unless this is on, for every connection
+  db.run('PRAGMA foreign_keys = ON')
   db.run(SCHEMA)
   if (seeded) seed(db)
   return new Store(db)
