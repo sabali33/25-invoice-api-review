@@ -31,8 +31,12 @@ export function searchInvoices(db: Store, request: Request) {
 }
 
 export function getInvoice(db: Store, request: Request, { invoiceId }: Record<string, string>) {
-  currentUser(db, request)
-  const row = db.get('SELECT * FROM invoices WHERE id = ?', [Number(invoiceId)])
+  const user = currentUser(db, request)
+  // The internal note is for the organisation's own staff, so it is shown here only
+  const row = db.get(`SELECT ${PUBLIC_FIELDS}, internal_note FROM invoices WHERE id = ? AND org_id = ?`, [
+    Number(invoiceId),
+    user.org_id
+  ])
   if (!row) throw new HttpError(404, 'Invoice not found')
   return row
 }

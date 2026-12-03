@@ -54,6 +54,11 @@ describe('invoices', () => {
     const response = handle(db, 'GET', '/api/invoices/1', BOB)
     expect(response.status).toBe(200)
     expect((response.body as Row).number).toBe('ACME-0001')
+    expect((response.body as Row).internal_note).toBe('Agreed 10% off next order')
+  })
+
+  it('doesn’t find another organisation’s invoice', () => {
+    expect(handle(db, 'GET', '/api/invoices/4', BOB).status).toBe(404)
   })
 
   it('voids an open invoice', () => {
