@@ -66,6 +66,11 @@ describe('invoices', () => {
     expect(handle(db, 'POST', '/api/invoices/2/void', ALICE).status).toBe(409)
   })
 
+  it('lets only admins void invoices', () => {
+    expect(handle(db, 'POST', '/api/invoices/1/void', BOB).status).toBe(403)
+    expect((handle(db, 'GET', '/api/invoices/1', BOB).body as Row).status).toBe('open')
+  })
+
   it('shows a shared invoice without signing in', () => {
     const { url } = handle(db, 'POST', '/api/invoices/1/share', ALICE).body as { url: string }
     const response = handle(db, 'GET', url)

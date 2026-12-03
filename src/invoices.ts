@@ -1,7 +1,7 @@
 // Invoices of an organisation, and the links that let a customer see one without an
 // account.
 import { createHash } from 'node:crypto'
-import { currentUser } from './auth.ts'
+import { currentUser, requireAdmin } from './auth.ts'
 import type { Store } from './store.ts'
 import { HttpError, type Request } from './web.ts'
 
@@ -43,10 +43,11 @@ export function getInvoice(db: Store, request: Request, { invoiceId }: Record<st
 
 export function voidInvoice(db: Store, request: Request, { invoiceId }: Record<string, string>) {
   const user = currentUser(db, request)
+  requireAdmin(user)
   const row = db.get('SELECT status FROM invoices WHERE id = ? AND org_id = ?', [Number(invoiceId), user.org_id])
   if (!row) throw new HttpError(404, 'Invoice not found')
   if (row.status !== 'open') throw new HttpError(409, 'Only open invoices can be voided')
-  db.run("UPDATE invoices SET status = 'void' WHERE id = ?", [Number(invoiceId)])
+  db.run("UPDATE invoices SET status = 'void' WHERE id = ? AND org_id = ?", [Number(invoiceId), user.org_id])
   return { id: Number(invoiceId), status: 'void' }
 }
 
