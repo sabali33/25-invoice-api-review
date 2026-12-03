@@ -75,7 +75,7 @@ describe('invoices', () => {
     const { url } = handle(db, 'POST', '/api/invoices/1/share', ALICE).body as { url: string }
     const response = handle(db, 'GET', url)
     expect(response.status).toBe(200)
-    expect((response.body as Row).amount_cents).toBe(120000)
+    expect(response.body).toEqual({ number: 'ACME-0001', amount_cents: 120000, status: 'open', due_on: '2026-12-01' })
   })
 
   it('shows nothing for a link with a wrong token', () => {

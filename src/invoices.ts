@@ -6,6 +6,9 @@ import type { Store } from './store.ts'
 import { HttpError, type Request } from './web.ts'
 
 const PUBLIC_FIELDS = 'id, number, customer_id, amount_cents, status, due_on'
+// What the customer sees through a shared link: an allowlist, so a new column stays private
+// until it is added here
+const SHARED_FIELDS = 'invoices.number, invoices.amount_cents, invoices.status, invoices.due_on'
 
 export function listInvoices(db: Store, request: Request) {
   const user = currentUser(db, request)
@@ -67,7 +70,7 @@ export function shareInvoice(db: Store, request: Request, { invoiceId }: Record<
 // Public: no sign-in, the token in the link is the permission
 export function sharedInvoice(db: Store, request: Request, { invoiceId }: Record<string, string>) {
   if (request.query.token !== shareToken(invoiceId)) throw new HttpError(404, 'Invoice not found')
-  const row = db.get('SELECT * FROM invoices WHERE id = ?', [Number(invoiceId)])
+  const row = db.get(`SELECT ${SHARED_FIELDS} FROM invoices WHERE id = ?`, [Number(invoiceId)])
   if (!row) throw new HttpError(404, 'Invoice not found')
   return row
 }
