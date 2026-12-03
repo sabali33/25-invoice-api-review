@@ -5,6 +5,7 @@ import { openDatabase, type Row, type Store } from './store.ts'
 
 const ALICE = { Authorization: 'Bearer alice-session' } // Acme admin
 const BOB = { Authorization: 'Bearer bob-session' } // Acme member
+const GINA = { Authorization: 'Bearer gina-session' } // Globex admin
 
 let db: Store
 beforeEach(async () => {
@@ -114,5 +115,48 @@ describe('invoices', () => {
     expect(handle(db, 'GET', first).status).toBe(404)
     expect(handle(db, 'GET', second).status).toBe(404)
     expect(handle(db, 'GET', share()).status).toBe(200)
+  })
+})
+
+describe('invoice access', () => {
+  const ENDPOINTS: [string, string][] = [
+    ['GET', '/api/invoices'],
+    ['GET', '/api/invoices/search?q=0001'],
+    ['GET', '/api/invoices/1'],
+    ['POST', '/api/invoices/1/void'],
+    ['POST', '/api/invoices/1/share'],
+    ['DELETE', '/api/invoices/1/share']
+  ]
+
+  it.each(ENDPOINTS)('%s %s needs a session', (method, url) => {
+    expect(handle(db, method, url).status).toBe(401)
+    expect(handle(db, method, url, { Authorization: 'Bearer not-a-session' }).status).toBe(401)
+  })
+
+  it.each(ENDPOINTS.filter(([, url]) => /\/1(\/|$)/.test(url)))(
+    '%s %s doesn’t find another organisation’s invoice',
+    (method, url) => {
+      expect(handle(db, method, url, GINA).status).toBe(404)
+    }
+  )
+
+  it('lists and searches only the caller’s invoices', () => {
+    expect(numbers(handle(db, 'GET', '/api/invoices', BOB).body)).toEqual(['ACME-0001', 'ACME-0002', 'ACME-0003'])
+    expect(numbers(handle(db, 'GET', '/api/invoices', GINA).body)).toEqual(['GLOBEX-0001'])
+    expect(numbers(handle(db, 'GET', '/api/invoices/search?q=0001', GINA).body)).toEqual(['GLOBEX-0001'])
+  })
+
+  it('leaves another organisation’s invoice and links untouched', () => {
+    const { url } = handle(db, 'POST', '/api/invoices/1/share', ALICE).body as { url: string }
+    handle(db, 'POST', '/api/invoices/1/void', GINA)
+    handle(db, 'DELETE', '/api/invoices/1/share', GINA)
+    expect((handle(db, 'GET', '/api/invoices/1', ALICE).body as Row).status).toBe('open')
+    expect(handle(db, 'GET', url).status).toBe(200)
+  })
+
+  it('keeps the internal note out of lists and searches', () => {
+    for (const url of ['/api/invoices', '/api/invoices/search?q=ACME']) {
+      for (const row of handle(db, 'GET', url, ALICE).body as Row[]) expect(row).not.toHaveProperty('internal_note')
+    }
   })
 })
