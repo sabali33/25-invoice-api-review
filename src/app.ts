@@ -13,7 +13,9 @@ router.add('GET', '/api/invoices/search', invoices.searchInvoices)
 router.add('GET', '/api/invoices/(?<invoiceId>\\d+)', invoices.getInvoice)
 router.add('POST', '/api/invoices/(?<invoiceId>\\d+)/void', invoices.voidInvoice)
 router.add('POST', '/api/invoices/(?<invoiceId>\\d+)/share', invoices.shareInvoice)
-router.add('GET', '/shared/invoices/(?<invoiceId>\\d+)', invoices.sharedInvoice)
+router.add('DELETE', '/api/invoices/(?<invoiceId>\\d+)/share', invoices.revokeInvoiceShares)
+// A share token is 32 random bytes, base64url: 43 characters
+router.add('GET', '/shared/invoices/(?<token>[A-Za-z0-9_-]{43})', invoices.sharedInvoice)
 
 // Call the API: a status and a JSON-ready body
 export function handle(

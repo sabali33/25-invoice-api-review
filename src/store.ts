@@ -28,6 +28,18 @@ CREATE TABLE invoices (
   due_on TEXT NOT NULL,
   internal_note TEXT NOT NULL DEFAULT ''
 );
+-- Links that let a customer see one invoice without an account. Only a hash of each token
+-- is kept; times are ISO 8601 UTC
+CREATE TABLE invoice_shares (
+  id INTEGER PRIMARY KEY,
+  invoice_id INTEGER NOT NULL REFERENCES invoices(id),
+  org_id INTEGER NOT NULL REFERENCES orgs(id),
+  token_hash TEXT NOT NULL UNIQUE,
+  created_by INTEGER NOT NULL REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  revoked_at TEXT
+);
 `
 
 export type Row = Record<string, number | string | null>

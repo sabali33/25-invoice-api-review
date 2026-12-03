@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { createHash } from 'node:crypto'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { handle } from './app.ts'
 import { openDatabase, type Row, type Store } from './store.ts'
 
@@ -8,6 +9,9 @@ const BOB = { Authorization: 'Bearer bob-session' } // Acme member
 let db: Store
 beforeEach(async () => {
   db = await openDatabase()
+})
+afterEach(() => {
+  vi.useRealTimers()
 })
 
 const numbers = (body: unknown) => (body as Row[]).map((row) => row.number)
@@ -78,7 +82,37 @@ describe('invoices', () => {
     expect(response.body).toEqual({ number: 'ACME-0001', amount_cents: 120000, status: 'open', due_on: '2026-12-01' })
   })
 
-  it('shows nothing for a link with a wrong token', () => {
-    expect(handle(db, 'GET', '/shared/invoices/1?token=nope').status).toBe(404)
+  it('makes a new random link each time', () => {
+    const share = () => (handle(db, 'POST', '/api/invoices/1/share', BOB).body as { url: string }).url
+    const [first, second] = [share(), share()]
+    expect(first).toMatch(/^\/shared\/invoices\/[A-Za-z0-9_-]{43}$/)
+    expect(first).not.toBe(second)
+  })
+
+  it('shows nothing for a link it didn’t make', () => {
+    const oldStyleToken = createHash('sha256').update('invoice:1').digest('hex')
+    expect(handle(db, 'GET', `/shared/invoices/1?token=${oldStyleToken}`).status).toBe(404)
+    expect(handle(db, 'GET', `/shared/invoices/${'A'.repeat(43)}`).status).toBe(404)
+  })
+
+  it('expires links after 60 days', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-01T00:00:00Z'))
+    const share = handle(db, 'POST', '/api/invoices/1/share', ALICE).body as { url: string; expires_at: string }
+    expect(share.expires_at).toBe('2027-01-30T00:00:00.000Z')
+
+    vi.setSystemTime(new Date('2027-01-29T23:59:59Z'))
+    expect(handle(db, 'GET', share.url).status).toBe(200)
+    vi.setSystemTime(new Date('2027-01-30T00:00:00Z'))
+    expect(handle(db, 'GET', share.url).status).toBe(404)
+  })
+
+  it('revokes every link to an invoice', () => {
+    const share = () => (handle(db, 'POST', '/api/invoices/1/share', ALICE).body as { url: string }).url
+    const [first, second] = [share(), share()]
+    expect(handle(db, 'DELETE', '/api/invoices/1/share', BOB).body).toEqual({ id: 1, revoked: 2 })
+    expect(handle(db, 'GET', first).status).toBe(404)
+    expect(handle(db, 'GET', second).status).toBe(404)
+    expect(handle(db, 'GET', share()).status).toBe(200)
   })
 })
